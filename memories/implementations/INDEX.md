@@ -10,7 +10,7 @@
 
 | Nó (Arquivo) | Tipo | Domínio | Summary (O que governa) | Sinapses (`connections` ↔) | Harness Vinculado | Atualizado |
 |---|---|---|---|---|---|---|
-| _(vazio — nenhum nó de memória criado ainda)_ | — | — | — | — | — | — |
+| `setup-wizard-secrets.md` | `guideline` | `setup` | Segredos do `cve-agent setup`: `.env` 0600, allowlist, leitura segura, redação de erros | `↔ notifications-webhooks.md` (restringe) | `tests/test_setup_wizard.py` | 2026-12-04 |
 
 <!-- Exemplo de linha preenchida pela skill compound:
 | `payment-button.md` | `guideline` | `checkout` | Regras de estado de loading, idempotência e feedback do botão de pagamento | `↔ stripe-webhook.md` (aciona), `↔ currency-format.md` (usa) | `.eslintrc.json` | 2026-11-02 |

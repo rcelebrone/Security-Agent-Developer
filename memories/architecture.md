@@ -21,11 +21,13 @@
 <!-- Mantido pelo Security: superfícies do projeto, controles ativos, decisões de threat modeling. -->
 
 - [2026-12-04][bootstrap] Ver task 001: entrada não confiável = texto de CVE/feeds/saída de testes. Controles: allowlist de ferramentas do agente, delimitadores aleatórios no prompt, `shell=False` nos subprocessos (exceto `sh -c test_command` do config confiável), ambiente do agente sem tokens, redação de segredos em logs, defusedxml, https obrigatório em webhooks, tokens HMAC de uso único (decisão atômica no SQLite), GET de aprovação não decide.
+- [2026-12-04][Task 002] `~/.cve-agent/.env` (0600, allowlist de chaves, carregado no callback global da CLI sem sobrescrever o ambiente): ameaças tratadas = injeção via valor, chave fora da allowlist, symlink/FIFO/permissão frouxa (SEC-001/005). Residual: SEC-003 (P3). Ver nó `setup-wizard-secrets`.
 
 ## Dívida Técnica
 <!-- Registrada pelo Architect: [AAAA-MM-DD][Task NNN] descrição — impacto — sugestão. O Tech Lead prioriza (P2/P3). -->
 
 - [2026-12-04][bootstrap] Sem dívida registrada ainda.
+- [2026-12-04][Task 002] SEC-003 (symlink/transacionalidade do setup, P3) e `.env` não-UTF8 sem aviso (P3) — impacto baixo (exige escrita local em ~/.cve-agent) — sugestão: task de hardening do setup.
 
 ## Deploy
 <!-- Preenchido no bootstrap ou pelo Ops: procedimento de deploy remoto, comando de smoke/health check,
@@ -36,7 +38,7 @@
 ## Ambientes
 <!-- Matriz de ambientes e variáveis (apenas NOMES, nunca valores reais). Sincronizada com .env.example e README. -->
 
-- [2026-12-04][bootstrap] Variáveis (apenas nomes): ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, GITHUB_TOKEN, NVD_API_KEY, GOOGLE_CHAT_WEBHOOK_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, CUSTOM_WEBHOOK_URL, CVE_AGENT_HOME. Ver `.env.example`.
+- [2026-12-04][bootstrap] Variáveis (apenas nomes): ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, GITHUB_TOKEN, NVD_API_KEY, GOOGLE_CHAT_WEBHOOK_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, CUSTOM_WEBHOOK_URL, CVE_AGENT_HOME, SLACK_WEBHOOK_URL, DISCORD_WEBHOOK_URL. Ver `.env.example`. Dev local: `./install.sh` + `cve-agent setup` (task 002).
 
 ---
 **Instrução para a Squad:** consulte e atualize este arquivo nas decisões técnicas de base (Architect, Security, Ops). Requisitos não-funcionais são memória viva rigorosa deste arquivo.

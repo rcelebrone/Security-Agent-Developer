@@ -1,7 +1,7 @@
 # Task 002 — Instalador interativo (`cve-agent setup`) para onboarding do dev
 
 **Tipo:** feature
-**Status:** 🚚 aprovada-para-entrega
+**Status:** 📦 entregue
 **Prioridade:** P1 · **Branch:** feat/002-setup-wizard · **Criada:** 2026-12-04
 **Retomar em:** —
 **Retro:** —
@@ -33,16 +33,16 @@
 - Testabilidade: lógica em funções puras + subprocessos via `cve_agent.proc` (injetável).
 
 ## DoD (Critérios de Aceite)
-- [ ] **CA-1** (US001): Dado um clone limpo, quando o dev roda `./install.sh`, então `.venv` é criado, o pacote instalado e `cve-agent setup` iniciado.
-- [ ] **CA-2** (US001): Dado `cve-agent setup` com respostas válidas, quando termina, então `config.yaml` é válido (`load_config` OK), contém o repositório com branch padrão detectada e `test_command` sugerido, e `cve-agent status` retorna 0.
-- [ ] **CA-3** (US001): Dado uma URL GitHub, quando o dev informa, então o repo é clonado em `~/.cve-agent/repos/<nome>` (ou reutilizado se existir) e cadastrado com o caminho local.
-- [ ] **CA-4** (US002): Dado `gh`/`bwrap`/CLI de IA ausentes, quando o setup roda, então cada ausência é listada com instrução de correção e o setup não quebra; sem `bwrap` pergunta sobre `sandbox: none`.
-- [ ] **CA-5** (US003): Dado um webhook informado, quando salvo, então a URL/token vai só para `~/.cve-agent/.env` (modo 0600), `config.yaml` referencia `${VAR}` e a URL não aparece em stdout/stderr.
-- [ ] **CA-6** (US003): Dado `.env` existente, quando qualquer comando da CLI roda, então as variáveis são carregadas sem sobrescrever o ambiente já exportado.
-- [ ] **CA-7** (US003): Dado um webhook, quando o dev aceita testar, então uma mensagem de teste é enviada via notifier existente e o resultado (ok/falha sem URL) é mostrado.
-- [ ] **CA-8** (US001): Dado re-execução do setup, quando já existe config/repo, então nada é sobrescrito sem confirmação e o resultado é idempotente.
-- [ ] **CA-9** (US001): Dado `--yes` com flags, quando roda sem TTY, então configura sem prompts (default `notify_only`; `auto_pr` exige flag explícita).
-- [ ] **CA-10**: `pytest --cov=cve_agent`, `ruff check .`, `mypy src` passam; README e `.env.example` documentam o fluxo.
+- [x] **CA-1** (US001): Dado um clone limpo, quando o dev roda `./install.sh`, então `.venv` é criado, o pacote instalado e `cve-agent setup` iniciado.
+- [x] **CA-2** (US001): Dado `cve-agent setup` com respostas válidas, quando termina, então `config.yaml` é válido (`load_config` OK), contém o repositório com branch padrão detectada e `test_command` sugerido, e `cve-agent status` retorna 0.
+- [x] **CA-3** (US001): Dado uma URL GitHub, quando o dev informa, então o repo é clonado em `~/.cve-agent/repos/<nome>` (ou reutilizado se existir) e cadastrado com o caminho local.
+- [x] **CA-4** (US002): Dado `gh`/`bwrap`/CLI de IA ausentes, quando o setup roda, então cada ausência é listada com instrução de correção e o setup não quebra; sem `bwrap` pergunta sobre `sandbox: none`.
+- [x] **CA-5** (US003): Dado um webhook informado, quando salvo, então a URL/token vai só para `~/.cve-agent/.env` (modo 0600), `config.yaml` referencia `${VAR}` e a URL não aparece em stdout/stderr.
+- [x] **CA-6** (US003): Dado `.env` existente, quando qualquer comando da CLI roda, então as variáveis são carregadas sem sobrescrever o ambiente já exportado.
+- [x] **CA-7** (US003): Dado um webhook, quando o dev aceita testar, então uma mensagem de teste é enviada via notifier existente e o resultado (ok/falha sem URL) é mostrado.
+- [x] **CA-8** (US001): Dado re-execução do setup, quando já existe config/repo, então nada é sobrescrito sem confirmação e o resultado é idempotente.
+- [x] **CA-9** (US001): Dado `--yes` com flags, quando roda sem TTY, então configura sem prompts (default `notify_only`; `auto_pr` exige flag explícita).
+- [x] **CA-10**: `pytest --cov=cve_agent`, `ruff check .`, `mypy src` passam; README e `.env.example` documentam o fluxo.
 
 ## Notas do Architect
 - **Impacto:** novo módulo `src/cve_agent/setup_wizard.py` (lógica) + comando `setup` em `main.py` + callback Typer que carrega `~/.cve-agent/.env`; `install.sh` na raiz. Sem novo componente estrutural nem dependência; reutiliza `config.py` (modelos/validação), `notifications/factory`, `proc.run_cmd`. ADR não necessário.
@@ -61,7 +61,7 @@
 - [x] QA aprovado (`qa-report.md`)
 - [x] Security liberado (`security-review.md` | não se aplica)
 - [x] Review aprovado (`review.md`)
-- [ ] Entrega fechada + DoD validado pelo PO
+- [x] Entrega fechada + DoD validado pelo PO
 
 ## Riscos Aceitos
 - nenhum
@@ -101,3 +101,5 @@
 - 2026-12-04 15:30 — Developer: SEC-005 corrigido (O_NONBLOCK|O_CLOEXEC + S_ISREG + fechamento de fd) + 2 testes; RV-7 limpo. Re-despacho: Security (delta, it. 3/3).
 - 2026-12-04 15:40 — TL (join final): em-verificacao → aprovada-para-entrega — QA ✅ 2/3 · Review ✅ APPROVED 2/3 · Security ✅ LIBERADO 3/3 (SEC-005 resolvido; Critical/High: 0; sem Aceites de Risco). Dívida registrada p/ compound: SEC-003 (symlink/transacionalidade, P3), `.env` não-UTF8 ignorado sem aviso (P3), RV-8.
 - 2026-12-04 15:50 — Ops: gate [S] confirmado pelo usuário — bump 0.2.0, changelog e commit local (sem push, sem deploy remoto).
+- 2026-12-04 16:00 — PO: aprovada-para-entrega → entregue — DoD CA-1..CA-10 validado; sem premissas nem aceites de risco ativos.
+- 2026-12-04 16:01 — TL: compound iniciado (memórias, harness, arquivamento).
