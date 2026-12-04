@@ -1,0 +1,60 @@
+daemon:
+  poll_interval_minutes: 15
+  worktree_base_dir: "/tmp/cve-agent-worktrees"
+  initial_lookback_hours: 24
+  max_remediations_per_cycle: 5
+
+ai_agent:
+  driver: "cli"            # "cli" (assinatura/sessão local) | "api" (chaves por env)
+  cli_tool: "claude"       # "claude" | "gemini" | "aider"
+  model: "claude-sonnet-4-6"
+  max_retries_on_test_fail: 2
+  api_provider: "anthropic"  # só no driver "api": anthropic | gemini | openai
+  timeout_minutes: 30
+  sandbox: "auto"          # auto | bwrap | none (none: use dentro de container)
+  # pass_env: []          # variáveis extras visíveis ao agente (evite segredos)
+  # allow_unrestricted_cli: false  # exigido para gemini/aider (sem allowlist verificada)
+
+sources:
+  - type: "osv"
+    enabled: true
+    min_severity: "MEDIUM"
+  - type: "github_advisories"
+    enabled: true
+    min_severity: "HIGH"
+  - type: "nvd"
+    enabled: true
+    min_cvss: 7.0
+  - type: "rss"
+    name: "CISA KEV"
+    url: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+    enabled: true
+
+# Cadastre com `cve-agent add-repo` ou descomente:
+repositories: []
+#  - name: "api-pagamentos"
+#    path: "/path/to/api-pagamentos"
+#    base_branch: "main"
+#    test_command: "pytest"
+#    policy: "auto_pr"      # "auto_pr" | "notify_only"
+
+notifications:
+  webhooks:
+    - type: "google_chat"
+      url: "${GOOGLE_CHAT_WEBHOOK_URL}"
+      enabled: false
+    - type: "telegram"
+      bot_token: "${TELEGRAM_BOT_TOKEN}"
+      chat_id: "${TELEGRAM_CHAT_ID}"
+      enabled: false
+    - type: "generic"
+      url: "${CUSTOM_WEBHOOK_URL}"
+      enabled: false
+
+approvals:
+  enabled: true
+  timeout_minutes: 30
+  listen_host: "127.0.0.1"
+  listen_port: 8765
+  # public_base_url: "https://cve-agent.example.com"
+  retry_after_hours: 24

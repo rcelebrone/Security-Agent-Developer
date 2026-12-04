@@ -1,0 +1,5 @@
+version=2.2.0
+tool=Claude Code
+dispatch=subagentes
+reset_cmd=/clear
+installed_at=2026-12-04T16:42:50Z

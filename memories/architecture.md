@@ -1,0 +1,42 @@
+# Memória de Arquitetura (Raiz)
+
+> **Nota:** este arquivo mantém as decisões arquiteturais globais, banco de dados, infraestrutura e os **Requisitos Não Funcionais**. Decisões formais têm ADR em `docs/adr/` (skill `guard`) — aqui vive o estado consolidado.
+> **Fronteira:** NÃO coloque regras sistêmicas de código, sintaxe ou formatação (isso vai em `memories/guidelines.md`) nem regras de domínio ou fluxo de usuário/produto (isso vai em `memories/business.md`).
+> **Arquitetura Sináptica (Otimização de Tokens):** mantenha este arquivo enxuto (~50–100 linhas) apenas com a visão macro da stack, comandos globais de build/test/deploy e ponteiros. Decisões e aprendizados de componentes/integrações específicas (ex.: "Webhook do Stripe", "Configuração do Redis", "Fila de Pagamentos") DEVEM viver em **Nós Atômicos de Memória** em `memories/implementations/<dominio>-<assunto>.md` com Header Semântico YAML e conexões sinápticas (`connections`), indexados em `memories/implementations/INDEX.md`.
+> **Protocolo de atualização:** entradas datadas `[AAAA-MM-DD][Task NNN]`, append-only; em conflito, marque a antiga com `[SUPERSEDED em AAAA-MM-DD]`. Mecânica completa: skill `compound`.
+
+## Requisitos Não Funcionais, Stack e Infra (o que sustenta o app)
+
+- [2026-12-04][bootstrap] Python 3.11+ (venv em 3.12), pacote `cve_agent` (src layout, hatchling). Typer+Rich (CLI), Pydantic v2 (config/modelos), httpx (HTTP async), SQLite stdlib (`~/.cve-agent/state.db`, user_version para migrations), defusedxml, packaging. Qualidade: pytest + pytest-asyncio + pytest-cov, ruff, mypy strict. Comandos: `pytest --cov=cve_agent` · `ruff check .` · `mypy src` · `ruff format .`.
+
+## Fluxos de Dados e Decisões de Arquitetura Sistêmica (como interage)
+
+- [2026-12-04][bootstrap] Pipeline: sources/* (adapters) → orchestrator → scanner (lockfiles + busca de usos) → git_ops/worktree → agents (driver cli|api) → remediation (testes rodados pelo orquestrador, retentativas) → git_ops/pr_creator (`gh`) → notifications/*. Aprovações: approvals/{tokens,server,service}. Daemon: asyncio com backoff e parada graciosa. Estado por (cve, repo) no SQLite.
+
+## Resumo do Ecossistema (dependências principais)
+
+- [2026-12-04][bootstrap] Runtime: pydantic, pyyaml, typer, rich, httpx, packaging, defusedxml. Externos no PATH: git, gh; opcional rg (fallback Python). CLIs de IA (modo local): claude, gemini, aider.
+
+## Modelo de Ameaças
+<!-- Mantido pelo Security: superfícies do projeto, controles ativos, decisões de threat modeling. -->
+
+- [2026-12-04][bootstrap] Ver task 001: entrada não confiável = texto de CVE/feeds/saída de testes. Controles: allowlist de ferramentas do agente, delimitadores aleatórios no prompt, `shell=False` nos subprocessos (exceto `sh -c test_command` do config confiável), ambiente do agente sem tokens, redação de segredos em logs, defusedxml, https obrigatório em webhooks, tokens HMAC de uso único (decisão atômica no SQLite), GET de aprovação não decide.
+
+## Dívida Técnica
+<!-- Registrada pelo Architect: [AAAA-MM-DD][Task NNN] descrição — impacto — sugestão. O Tech Lead prioriza (P2/P3). -->
+
+- [2026-12-04][bootstrap] Sem dívida registrada ainda.
+
+## Deploy
+<!-- Preenchido no bootstrap ou pelo Ops: procedimento de deploy remoto, comando de smoke/health check,
+     estratégia de rollback. SEM esta seção preenchida, deploy remoto NÃO EXISTE para a squad. -->
+
+- [2026-12-04][bootstrap] Sem deploy remoto registrado: existe Dockerfile (modo server), mas não há pipeline de publicação. Deploy remoto NÃO existe para a squad até este procedimento ser preenchido.
+
+## Ambientes
+<!-- Matriz de ambientes e variáveis (apenas NOMES, nunca valores reais). Sincronizada com .env.example e README. -->
+
+- [2026-12-04][bootstrap] Variáveis (apenas nomes): ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, GITHUB_TOKEN, NVD_API_KEY, GOOGLE_CHAT_WEBHOOK_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, CUSTOM_WEBHOOK_URL, CVE_AGENT_HOME. Ver `.env.example`.
+
+---
+**Instrução para a Squad:** consulte e atualize este arquivo nas decisões técnicas de base (Architect, Security, Ops). Requisitos não-funcionais são memória viva rigorosa deste arquivo.
