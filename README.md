@@ -4,16 +4,31 @@ Monitora fontes de CVE (OSV, GitHub Advisories, NVD, RSS/JSON/CISA KEV), verific
 repositórios são afetados e aciona um agente de IA para corrigir em um **git worktree isolado**,
 abrir um **Pull Request** (nunca commita na branch base, nunca faz merge) e **notificar** a equipe.
 
-## Instalação
+## Instalação (rápida)
 
 ```bash
-python -m venv .venv && . .venv/bin/activate && pip install -e '.[dev]'
-cve-agent init                       # cria ~/.cve-agent/{config.yaml,state.db}
-cve-agent add-repo --name api --path /caminho/do/repo --test-command "pytest"
-cve-agent scan-now                   # um ciclo agora
-cve-agent start                      # daemon (polling)
-cve-agent status
+git clone <este-repo> && cd cve-agent
+./install.sh
 ```
+
+O `install.sh` cria o `.venv`, instala o pacote e abre o **assistente** (`cve-agent setup`), que
+pergunta, nesta ordem: ambiente (git/gh/bwrap/CLIs de IA), qual IA usar, o repositório alvo (URL do
+GitHub — clonado em `~/.cve-agent/repos/` — ou caminho local; branch base e comando de testes são
+detectados), a política (`notify_only` por padrão) e onde notificar (com mensagem de teste).
+Segredos (webhooks, chaves) vão para `~/.cve-agent/.env` (0600) — nunca para o `config.yaml`, que
+guarda só `${VAR}`. Pode rodar de novo quando quiser (nada é sobrescrito sem confirmação).
+Não interativo: `cve-agent setup --yes --repo <url|caminho> --ai claude --notify none`
+(segredos precisam já estar exportados; `auto_pr` só é confirmado em modo interativo).
+
+```bash
+source .venv/bin/activate
+cve-agent status      # confere a configuração
+cve-agent scan-now    # um ciclo agora
+cve-agent start       # daemon (polling)
+```
+
+Manual (sem o assistente): `pip install -e '.[dev]'`, `cve-agent init`, `cve-agent add-repo --name api
+--path /caminho/do/repo --base-branch main --test-command "pytest"`.
 
 Requisitos no PATH: `git`, `gh` (autenticado ou `GITHUB_TOKEN`), opcionalmente `rg`.
 

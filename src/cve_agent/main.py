@@ -26,6 +26,7 @@ from cve_agent.logging_setup import setup_logging
 from cve_agent.models import RepoConfig
 from cve_agent.runtime import build_runtime
 from cve_agent.sandbox import SandboxError
+from cve_agent.setup_wizard import SetupError, SetupOptions, load_env_file, run_wizard
 
 app = typer.Typer(help="Agente autônomo de detecção e remediação de CVEs.", no_args_is_help=True)
 console = Console()
@@ -35,6 +36,12 @@ _EXAMPLE = Path(__file__).resolve().parents[2] / "config.example.yaml"
 _FALLBACK_CONFIG = "daemon:\n  poll_interval_minutes: 15\nrepositories: []\n"
 
 ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Caminho do config.yaml")]
+
+
+@app.callback()
+def _main() -> None:
+    """Agente autônomo de detecção e remediação de CVEs."""
+    load_env_file()  # segredos do `cve-agent setup` (~/.cve-agent/.env); não sobrescreve o ambiente
 
 
 def _fail(msg: str) -> typer.Exit:
@@ -88,6 +95,42 @@ def add_repo(
     raw["repositories"] = repos
     cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True))
     console.print(f"repositório '{name}' adicionado")
+
+
+@app.command()
+def setup(
+    config: ConfigOpt = None,
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Sem perguntas (usa flags/defaults)")
+    ] = False,
+    repo: Annotated[str | None, typer.Option(help="URL do GitHub ou caminho local")] = None,
+    name: Annotated[str | None, typer.Option(help="Nome do repositório no cve-agent")] = None,
+    base_branch: Annotated[str | None, typer.Option(help="Branch base")] = None,
+    test_command: Annotated[str | None, typer.Option(help="Comando de testes")] = None,
+    policy: Annotated[str | None, typer.Option(help="notify_only | auto_pr")] = None,
+    ai: Annotated[str | None, typer.Option(help="claude | gemini | aider | api")] = None,
+    notify: Annotated[
+        str | None, typer.Option(help="none | google_chat | slack | discord | telegram | generic")
+    ] = None,
+) -> None:
+    """Assistente interativo: configura IA, repositório e notificação em poucos passos."""
+    opts = SetupOptions(
+        config_path=config or default_config_path(),
+        yes=yes,
+        repo=repo,
+        name=name,
+        base_branch=base_branch,
+        test_command=test_command,
+        policy=policy,
+        ai=ai,
+        notify=notify,
+    )
+    try:
+        result = run_wizard(opts)
+    except SetupError as exc:
+        raise _fail(str(exc)) from exc
+    if result.run_scan:
+        _run(config, forever=False)
 
 
 @app.command()
