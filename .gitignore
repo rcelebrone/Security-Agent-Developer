@@ -7,3 +7,11 @@ __pycache__/
 .ruff_cache/
 .coverage
 docs/todo/.dotagents-bypass
+
+# Configuração local do cve-agent (repositório alvo, webhooks, chaves, estado): nunca versionar
+.env.*
+!.env.example
+config.yaml
+state.db*
+approval.key
+.cve-agent/

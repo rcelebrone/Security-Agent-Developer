@@ -171,12 +171,12 @@ def test_setup_yes_notify_only_defaults(tmp_path, monkeypatch):
     repo = make_repo(tmp_path, branch="production")
     (repo / "package.json").write_text(json.dumps({"scripts": {"test": "jest"}}))
     monkeypatch.setattr(sw, "check_prereqs", lambda **k: [sw.Check("git", True, True), *_ok()])
-    r = runner.invoke(app, ["setup", "--yes", "--repo", str(repo), "--name", "itrack"])
+    r = runner.invoke(app, ["setup", "--yes", "--repo", str(repo), "--name", "api"])
     assert r.exit_code == 0, r.output
     cfg = load_config()
     rc = cfg.repositories[0]
     assert (rc.name, rc.base_branch, rc.policy, rc.test_command) == (
-        "itrack",
+        "api",
         "production",
         "notify_only",
         "npm test",

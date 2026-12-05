@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cve-agent"
-version = "0.2.1"
+version = "0.2.2"
 description = "Agente autônomo de detecção e remediação de vulnerabilidades (CVE Auto-Patcher)"
 readme = "README.md"
 requires-python = ">=3.11"

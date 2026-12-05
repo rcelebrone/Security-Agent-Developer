@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.2] - 2026-12-04
+### Security
+- `.gitignore` passa a cobrir configuração local (`config.yaml`, `.env.*`, `state.db*`, `approval.key`, `.cve-agent/`); teste `tests/test_gitignore.py` trava a regra. Task 004.
+
 ## [0.2.1] - 2026-12-04
 ### Fixed
 - `install.sh`: sem `python3-venv` (Debian/Ubuntu), usa `uv venv` como fallback em vez de abortar. Task 003.
