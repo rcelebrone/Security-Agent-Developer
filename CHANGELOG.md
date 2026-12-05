@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1] - 2026-12-04
+### Fixed
+- `install.sh`: sem `python3-venv` (Debian/Ubuntu), usa `uv venv` como fallback em vez de abortar. Task 003.
+### Changed
+- README enxuto: instalação em 2 comandos, uso em 3, detalhes em bloco colapsável.
+
 ## [0.2.0] - 2026-12-04
 ### Added
 - `cve-agent setup`: assistente interativo (IA, repositório por URL GitHub ou caminho, política, notificação com teste de envio) e modo não interativo `--yes`. Task 002.

@@ -1,38 +1,49 @@
 # cve-agent — CVE Auto-Patcher
 
-Monitora fontes de CVE (OSV, GitHub Advisories, NVD, RSS/JSON/CISA KEV), verifica se seus
-repositórios são afetados e aciona um agente de IA para corrigir em um **git worktree isolado**,
-abrir um **Pull Request** (nunca commita na branch base, nunca faz merge) e **notificar** a equipe.
+Monitora fontes de CVE (OSV, GitHub Advisories, NVD, RSS/CISA KEV), detecta se seus repositórios são
+afetados, corrige com um agente de IA em um **git worktree isolado**, abre um **Pull Request**
+(nunca commita na branch base, nunca faz merge) e **notifica** a equipe.
 
-## Instalação (rápida)
+## Instalação
+
+**Precisa de:** Python 3.11+, `git`, `gh` (autenticado: `gh auth login`) e uma CLI de IA logada
+(`claude`, `gemini` ou `aider`). Recomendado: `bwrap` (`sudo apt install bubblewrap`) para o sandbox.
 
 ```bash
-git clone <este-repo> && cd cve-agent
+git clone <url-do-repositorio> cve-agent && cd cve-agent
 ./install.sh
 ```
 
-O `install.sh` cria o `.venv`, instala o pacote e abre o **assistente** (`cve-agent setup`), que
-pergunta, nesta ordem: ambiente (git/gh/bwrap/CLIs de IA), qual IA usar, o repositório alvo (URL do
-GitHub — clonado em `~/.cve-agent/repos/` — ou caminho local; branch base e comando de testes são
-detectados), a política (`notify_only` por padrão) e onde notificar (com mensagem de teste).
-Segredos (webhooks, chaves) vão para `~/.cve-agent/.env` (0600) — nunca para o `config.yaml`, que
-guarda só `${VAR}`. Pode rodar de novo quando quiser (nada é sobrescrito sem confirmação).
-Não interativo: `cve-agent setup --yes --repo <url|caminho> --ai claude --notify none`
-(segredos precisam já estar exportados; `auto_pr` só é confirmado em modo interativo).
+O `install.sh` cria o `.venv`, instala o pacote e abre o assistente (`cve-agent setup`), que pergunta:
+ambiente, IA, repositório alvo (URL do GitHub ou caminho local), política e onde notificar
+(Google Chat, Slack, Discord, Telegram ou webhook genérico). Segredos ficam em `~/.cve-agent/.env`
+(0600); o `config.yaml` guarda só `${VAR}`. Pode rodar de novo quando quiser.
+
+## Uso
 
 ```bash
 source .venv/bin/activate
 cve-agent status      # confere a configuração
 cve-agent scan-now    # um ciclo agora
-cve-agent start       # daemon (polling)
+cve-agent start       # daemon contínuo
 ```
 
-Manual (sem o assistente): `pip install -e '.[dev]'`, `cve-agent init`, `cve-agent add-repo --name api
---path /caminho/do/repo --base-branch main --test-command "pytest"`.
+Por padrão a política é `notify_only` (só avisa). Para abrir PRs, escolha `auto_pr` no assistente.
 
-Requisitos no PATH: `git`, `gh` (autenticado ou `GITHUB_TOKEN`), opcionalmente `rg`.
+<details>
+<summary>Sem interativo, sem assistente ou problemas na instalação</summary>
 
-## Dois modos de execução
+- **Script/CI:** `cve-agent setup --yes --repo <url|caminho> --ai claude --notify none`
+  (segredos já exportados no ambiente; `auto_pr` só é confirmado em modo interativo).
+- **Manual:** `pip install -e '.[dev]'`, `cve-agent init`,
+  `cve-agent add-repo --name api --path /caminho --base-branch main --test-command "pytest"`.
+- **`erro: falha ao criar o venv`** (Debian/Ubuntu): `sudo apt install python3-venv` ou instale o
+  [`uv`](https://docs.astral.sh/uv/); o `install.sh` usa o `uv` automaticamente quando existe.
+- **Outro Python:** `PYTHON=/caminho/python3.12 ./install.sh`.
+
+</details>
+
+## Modos de execução
 
 | | **Local** (`driver: cli`) | **Servidor** (`driver: api`) |
 |---|---|---|

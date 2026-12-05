@@ -20,7 +20,16 @@ command -v git >/dev/null 2>&1 || { echo "erro: git não encontrado (apt install
 if [ ! -x .venv/bin/python ]; then
   echo "→ criando .venv"
   rm -rf .venv
-  "$PY" -m venv .venv || { rm -rf .venv; echo "erro: falha ao criar o venv (Debian/Ubuntu: apt install python3-venv)." >&2; exit 1; }
+  if ! "$PY" -m venv .venv >/dev/null 2>&1; then
+    rm -rf .venv
+    # sem python3-venv (Debian/Ubuntu): o uv cria o venv sem precisar do ensurepip
+    if command -v uv >/dev/null 2>&1; then
+      uv venv --quiet --python "$PY" .venv || { rm -rf .venv; echo "erro: falha ao criar o venv com uv." >&2; exit 1; }
+    else
+      echo "erro: falha ao criar o venv (Debian/Ubuntu: sudo apt install python3-venv, ou instale o uv)." >&2
+      exit 1
+    fi
+  fi
 fi
 echo "→ instalando cve-agent"
 # venvs criados por `uv` não trazem pip: tenta ensurepip e, se preciso, usa o próprio uv
