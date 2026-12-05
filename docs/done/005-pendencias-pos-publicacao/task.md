@@ -1,7 +1,7 @@
 # Task 005 — Pendências pós-publicação do repositório
 
 **Tipo:** feature <!-- escopo reduzido na decomposição de 2026-12-04: P1 + P2–P4. P5 → task 006; P6/P7 → task 007. U1 é ação do usuário. -->
-**Status:** 🚚 aprovada-para-entrega
+**Status:** 📦 entregue
 **Prioridade:** P3 · **Branch:** fix/005-hardening-setup-readme · **Criada:** 2026-12-04
 **Retomar em:** —
 **Retro:** —
@@ -47,19 +47,19 @@ Em resposta ao threat modeling (`security-review.md`), o usuário escolheu "reco
 - Sem PII; arquivos locais 0600; sem novas dependências; sem regressão de cobertura (`setup_wizard.py` hoje 88%).
 
 ## DoD (Critérios de Aceite)
-- [ ] **CA-1** (US001): Dado o README, quando o bloco de clone é copiado, então usa a URL real e `cd Security-Agent-Developer` (sem `<url-do-repositorio>`).
-- [ ] **CA-2** (US002): Dado `~/.cve-agent` como symlink, quando roda o setup, então falha com erro claro sem seguir o link nem vazar valores.
-- [ ] **CA-3** (US002): Dada falha na gravação de um dos arquivos, quando o setup termina, então `.env` e `config.yaml` permanecem consistentes (ambos novos ou ambos anteriores).
-- [ ] **CA-4** (US003): Dado `.env` não-UTF8, quando a CLI carrega, então emite aviso em stderr sem conteúdo e prossegue sem o arquivo.
-- [ ] **CA-5** (US003): Dado `org/repo.git.git`, quando `parse_repo_ref` roda, então levanta `SetupError`; `repo.git`→`repo` e `repo.gitx` são aceitos (URL, SSH e short).
-- [ ] **CA-6**: Suíte completa, lint e tipos verdes; Security libera (superfície: segredos).
-- [ ] **CA-7** (US002): Todas as ameaças **SEC-001..SEC-012** de `security-review.md` estão mitigadas, cada uma com teste automatizado do requisito; nenhum Critical/High aceito (SEC-007 **mitigado**, não aceito).
-- [ ] **CA-8** (US002): Erro inesperado (OSError, ConfigError, sqlite) durante o setup não imprime variáveis locais nem segredos (Typer sem `show_locals`; exceções convertidas em `SetupError` de mensagem fixa).
-- [ ] **CA-9** (US002): Segredos digitados não vão para `os.environ` nem são herdados por `gh`/`git` (overlay local).
-- [ ] **CA-10** (US002): ADR 001 revisado (rev. 2) e aceito antes do planejamento do TL.
-- [ ] **CA-11** (OM-SEC-1): Teste AST determinístico falha se existir `typer.Typer(` sem `pretty_exceptions_show_locals=False` em `src/`.
-- [ ] **CA-12** (OM-SEC-2): Módulo único `securefs` concentra a E/S segura do home (fd/`O_NOFOLLOW`/`dir_fd`); guardrail determinístico (teste AST/grep) proíbe `read_text`/`write_text`/`chmod` por caminho nos módulos que tocam o home.
-- [ ] **CA-13** (OM-SEC-3): `pip-audit` integrado à trava de dependências (`dependency-lock`) com comando documentado e execução registrada em Evidências; falha em CVE conhecido sem exceção registrada.
+- [x] **CA-1** (US001): Dado o README, quando o bloco de clone é copiado, então usa a URL real e `cd Security-Agent-Developer` (sem `<url-do-repositorio>`).
+- [x] **CA-2** (US002): Dado `~/.cve-agent` como symlink, quando roda o setup, então falha com erro claro sem seguir o link nem vazar valores.
+- [x] **CA-3** (US002): Dada falha na gravação de um dos arquivos, quando o setup termina, então `.env` e `config.yaml` permanecem consistentes (ambos novos ou ambos anteriores).
+- [x] **CA-4** (US003): Dado `.env` não-UTF8, quando a CLI carrega, então emite aviso em stderr sem conteúdo e prossegue sem o arquivo.
+- [x] **CA-5** (US003): Dado `org/repo.git.git`, quando `parse_repo_ref` roda, então levanta `SetupError`; `repo.git`→`repo` e `repo.gitx` são aceitos (URL, SSH e short).
+- [x] **CA-6**: Suíte completa, lint e tipos verdes; Security libera (superfície: segredos).
+- [x] **CA-7** (US002): Todas as ameaças **SEC-001..SEC-012** de `security-review.md` estão mitigadas, cada uma com teste automatizado do requisito; nenhum Critical/High aceito (SEC-007 **mitigado**, não aceito).
+- [x] **CA-8** (US002): Erro inesperado (OSError, ConfigError, sqlite) durante o setup não imprime variáveis locais nem segredos (Typer sem `show_locals`; exceções convertidas em `SetupError` de mensagem fixa).
+- [x] **CA-9** (US002): Segredos digitados não vão para `os.environ` nem são herdados por `gh`/`git` (overlay local).
+- [x] **CA-10** (US002): ADR 001 revisado (rev. 2) e aceito antes do planejamento do TL.
+- [x] **CA-11** (OM-SEC-1): Teste AST determinístico falha se existir `typer.Typer(` sem `pretty_exceptions_show_locals=False` em `src/`.
+- [x] **CA-12** (OM-SEC-2): Módulo único `securefs` concentra a E/S segura do home (fd/`O_NOFOLLOW`/`dir_fd`); guardrail determinístico (teste AST/grep) proíbe `read_text`/`write_text`/`chmod` por caminho nos módulos que tocam o home.
+- [x] **CA-13** (OM-SEC-3): `pip-audit` integrado à trava de dependências (`dependency-lock`) com comando documentado e execução registrada em Evidências; falha em CVE conhecido sem exceção registrada.
 
 ## Notas do Architect
 **Gate validado:** `## Gate de Completude` escrito, Status `spec-aprovada`, política de symlink confirmada. Sem lacunas bloqueantes. Fast-track **não** aplicável (P2/P3 tocam § Superfícies Sensíveis: segredos e persistência).
@@ -161,7 +161,7 @@ Em resposta ao threat modeling (`security-review.md`), o usuário escolheu "reco
 - [x] QA aprovado (`qa-report.md`)
 - [x] Security liberado (`security-review.md` — re-auditoria SEC-001..012 + ambiente dos subprocessos + CA-13)
 - [x] Review aprovado (`review.md`)
-- [ ] Entrega fechada + DoD validado pelo PO
+- [x] Entrega fechada + DoD validado pelo PO
 
 ## Riscos Aceitos
 - nenhum (SEC-003 é Low, aceito por decisão técnica; SEC-007 High será **mitigado**, não aceito)
@@ -204,6 +204,10 @@ securefs.py 342 stmts 32 miss 91% · setup_wizard.py 498 stmts 28 miss 94% · TO
 `ruff check .` → `All checks passed!` · `mypy src` → `Success: no issues found in 49 source files` · `ruff format --check .`: só `tests/test_gitignore.py` (pré-existente, task 004, fora do escopo).
 `git diff --stat` (arquivos rastreados): 6 arquivos, +332/−102 (`setup_wizard.py` +406 linhas líquidas de mudança, README, `main.py`, `pyproject.toml`, `tests/test_setup_wizard.py`, `memories/architecture.md`); demais arquivos são novos (ver § Arquivos Alterados).
 **T018 (G7):** `tests/test_securefs_guardrail.py` → `21 passed`. Red/green: cópia do pacote com `_violadora` injetada em `setup_wizard.py` → `1 failed` (`E/S por caminho proibida`: write_text, chmod, replace, mkstemp, open); sem a violação → `1 passed`; com `ALLOWLIST=set()` o módulo real falha (prova que as 2 leituras são as únicas violações); teste in-suite injeta 15 violações sintéticas e todas falham. Allowlist final (2, ambas fora do home): `detect_test_command` (`package.json` do repo alvo) e `_read_base` (`config.example.yaml`).
+
+### Entrega (Ops) — 2026-12-04
+`dependency-lock`: sha256 de `[project].dependencies` inalterado (G4). Build check: `410 passed`, `ruff check` ok, `mypy src` ok (49 arquivos), `import cve_agent` → `0.2.3`.
+Versão `0.2.2 → 0.2.3` (patch: hardening/fix) em `pyproject.toml` e `src/cve_agent/__init__.py`; `CHANGELOG.md` atualizado. Mensagem validada por `.claude/hooks/dotagents-commit-check.sh` (exit 0). Commit `5f598a4` na branch `fix/005-hardening-setup-readme` (29 arquivos, sem `.env`/`config.yaml`/`state.db`/`approval.key`; único match de "secret" é sentinela de teste).
 
 ## Arquivos Alterados
 | Arquivo | Mudança |
@@ -256,17 +260,17 @@ securefs.py 342 stmts 32 miss 91% · setup_wizard.py 498 stmts 28 miss 94% · TO
 - [ ] **U1 — Rotacionar o webhook do Google Chat.** A URL (com key/token) foi colada no chat da sessão original; nunca foi para o repositório (auditado), mas está exposta na conversa. Criar um novo webhook e atualizar `GOOGLE_CHAT_WEBHOOK_URL` em `~/.cve-agent/.env`.
 
 ### Documentação
-- [ ] **P1 — README: trocar o placeholder `<url-do-repositorio>`** por `https://github.com/rcelebrone/Security-Agent-Developer.git` e a pasta `cve-agent` por `Security-Agent-Developer` (no bloco `git clone ... && cd ...`). Rota docs.
+- [x] **P1 — README: trocar o placeholder `<url-do-repositorio>`** por `https://github.com/rcelebrone/Security-Agent-Developer.git` e a pasta `cve-agent` por `Security-Agent-Developer` (no bloco `git clone ... && cd ...`). Rota docs.
 
 ### Hardening do setup (dívida P3, origem task 002 — ver `memories/architecture.md`)
-- [ ] **P2 — SEC-003:** symlink em `~/.cve-agent` e gravação não transacional de `.env` + `config.yaml` (se um falha, o outro fica inconsistente). Toca § Superfícies Sensíveis (segredos) → exige Security.
-- [ ] **P3 — `.env` não-UTF8** é ignorado sem aviso; sugestão: `encoding="utf-8"` na leitura + aviso em stderr (sem conteúdo).
-- [ ] **P4 — RV-8:** `org/repo.git.git` vira `repo.git` em `parse_repo_ref` (nome derivado). Ver `docs/done/002-setup-wizard/review.md`.
+- [x] **P2 — SEC-003:** symlink em `~/.cve-agent` e gravação não transacional de `.env` + `config.yaml` (se um falha, o outro fica inconsistente). Toca § Superfícies Sensíveis (segredos) → exige Security.
+- [x] **P3 — `.env` não-UTF8** é ignorado sem aviso; sugestão: `encoding="utf-8"` na leitura + aviso em stderr (sem conteúdo).
+- [x] **P4 — RV-8:** `org/repo.git.git` vira `repo.git` em `parse_repo_ref` (nome derivado). Ver `docs/done/002-setup-wizard/review.md`.
 
 ### Qualidade / processo
-- [ ] **P5 (→ task 006) — Smoke automatizado do `install.sh`:** hoje não há teste; o defeito do `python3-venv` ausente só apareceu em clone limpo (task 003). Avaliar um script de smoke (clone limpo + `CVE_AGENT_HOME` temporário + `./install.sh --yes --repo <path> --ai claude --notify none`) rodável localmente/CI.
-- [ ] **P6 (→ task 007) — Redespachar os gates da task 004 em contexto limpo:** QA/Security/Review foram escritos pelo TL na mesma sessão (violação registrada em `docs/done/004-gitignore-local-config/task.md § Log`). Opcional: re-verificar com subagentes e anexar o resultado.
-- [ ] **P7 (→ task 007) — Oportunidades registradas e ainda não decididas:** OM-QA-1..3 (`docs/done/002-setup-wizard/qa-report.md`) e OM-REV-1..2 (`docs/done/002-setup-wizard/review.md`).
+- [ ] **P5 (→ task 006, pendente) — Smoke automatizado do `install.sh`:** hoje não há teste; o defeito do `python3-venv` ausente só apareceu em clone limpo (task 003). Avaliar um script de smoke (clone limpo + `CVE_AGENT_HOME` temporário + `./install.sh --yes --repo <path> --ai claude --notify none`) rodável localmente/CI.
+- [ ] **P6 (→ task 007, pendente) — Redespachar os gates da task 004 em contexto limpo:** QA/Security/Review foram escritos pelo TL na mesma sessão (violação registrada em `docs/done/004-gitignore-local-config/task.md § Log`). Opcional: re-verificar com subagentes e anexar o resultado.
+- [ ] **P7 (→ task 007, pendente) — Oportunidades registradas e ainda não decididas:** OM-QA-1..3 (`docs/done/002-setup-wizard/qa-report.md`) e OM-REV-1..2 (`docs/done/002-setup-wizard/review.md`).
 
 ## Contexto para quem retomar
 - Repo: `origin` = https://github.com/rcelebrone/Security-Agent-Developer.git; branch `main` publicada; branches locais `feat/001`, `feat/002`, `docs/003`, `fix/004` já estão contidas na `main` (não foram enviadas).
@@ -289,3 +293,6 @@ securefs.py 342 stmts 32 miss 91% · setup_wizard.py 498 stmts 28 miss 94% · TO
 - 2026-12-04 — Developer: em-implementacao → em-implementacao — join da onda W2 (G6; T012–T017 [x]); suíte completa reexecutada: 389 passed, cobertura 93%, ruff/mypy verdes; relatório do G6 conferido no disco. Onda W3 (G7: T018 guardrail, T019 join de qualidade) pendente.
 - 2026-12-04 — Developer: em-implementacao → em-verificacao — W3 concluída (T018 [x]) e join de qualidade T019 [x]: 410 passed, cobertura 93%, ruff/mypy verdes. Achado fora do escopo registrado (approvals/tokens.py). Fan-out de verificação (QA ∥ Security ∥ Review) pendente de despacho.
 - 2026-12-04 — Tech Lead: em-verificacao → aprovada-para-entrega — join: qa-report (APROVADO, evidência real), security-review (LIBERADO, sem Critical/High), review (APPROVED); Gates QA/Security/Review marcados. Task 008 aberta para SEC-013. Pendente: [S/N] do Ops e decisões do usuário sobre achados Low/OMs.
+- 2026-12-04 — Ops: aprovada-para-entrega → ciclo local fechado — [S] do usuário; 0.2.3, commit 5f598a4; sem deploy remoto (não há § Deploy).
+- 2026-12-04 — PO: aprovada-para-entrega → entregue — DoD CA-1..CA-13 validado (QA/Review/Security); achados Low e OMs seguem para a onda 2 (task 009) por decisão do usuário; SEC-013 → task 008 (incluída na onda 2). Resumo ao usuário: sem premissas assumidas; nenhum risco aceito.
+- 2026-12-04 — Tech Lead: entregue → arquivada — compound: nó `home-secure-io` criado, `setup-wizard-secrets` e dívida atualizados; guardrails (AST do Typer e do home, `audit-deps.sh`) verdes; task movida para docs/done/. U1 (rotacionar webhook) segue como ação do usuário.

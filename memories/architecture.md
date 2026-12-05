@@ -31,7 +31,7 @@
 - [2026-12-04][bootstrap] Sem dívida registrada ainda.
 - [2026-12-04][Task 005] Runtime fora do loader (`config.load_raw`, `Database`/`state.db`, `init`) ainda faz E/S do home por caminho (sem `securefs`); guardrail AST (ADR 001 D11) cobre só os módulos listados — impacto baixo (atacante precisa escrever no home) — sugestão: task futura migrando esses módulos e ampliando a lista do guardrail (P3).
 - [2026-12-04][Task 005→008] `approvals/tokens.py` (`load_or_create_secret`, chamado por `runtime.py:76`) lê/cria o segredo HMAC `approval.key` no home por caminho: segue symlink, não checa dono nem `S_ISREG` (FIFO trava), aceita chave vazia/curta (SEC-013, Medium, pré-existente) — permite forjar tokens de aprovar/negar se alguém escrever no home — sugestão: **task 008** (migrar para `securefs`; incluir `sandbox.py:77-85` `shutil.copyfile` de credenciais, Info). Em `KNOWN_DEBT` do guardrail.
-- [2026-12-04][Task 002] SEC-003 (symlink/transacionalidade do setup, P3) e `.env` não-UTF8 sem aviso (P3) — impacto baixo (exige escrita local em ~/.cve-agent) — sugestão: task de hardening do setup.
+- [2026-12-04][Task 002→005] ~~SEC-003 e `.env` não-UTF8~~ — **resolvidos na task 005** (ver nó `home-secure-io`).
 
 ## Deploy
 <!-- Preenchido no bootstrap ou pelo Ops: procedimento de deploy remoto, comando de smoke/health check,

@@ -11,6 +11,7 @@
 | Nó (Arquivo) | Tipo | Domínio | Summary (O que governa) | Sinapses (`connections` ↔) | Harness Vinculado | Atualizado |
 |---|---|---|---|---|---|---|
 | `setup-wizard-secrets.md` | `guideline` | `setup` | Segredos do `cve-agent setup`: `.env` 0600, allowlist, leitura segura, redação de erros | `↔ notifications-webhooks.md` (restringe) | `tests/test_setup_wizard.py` | 2026-12-04 |
+| `home-secure-io.md` | `guideline` | `setup` | E/S segura do home (~/.cve-agent): fd, `O_NOFOLLOW`, rollback, erros sem segredo, `pip-audit` | `↔ setup-wizard-secrets.md` (detalha) | `tests/test_securefs_guardrail.py`, `tests/test_typer_ast.py`, `scripts/audit-deps.sh` | 2026-12-04 |
 
 <!-- Exemplo de linha preenchida pela skill compound:
 | `payment-button.md` | `guideline` | `checkout` | Regras de estado de loading, idempotência e feedback do botão de pagamento | `↔ stripe-webhook.md` (aciona), `↔ currency-format.md` (usa) | `.eslintrc.json` | 2026-11-02 |
