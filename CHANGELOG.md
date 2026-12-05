@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.3] - 2026-12-04
+### Security
+- Novo módulo `securefs` (E/S do home por fd, `O_NOFOLLOW`, `dir_fd`): o setup recusa `~/.cve-agent` e filhos (`repos/`, `state.db*`, `config.yaml`) que sejam symlink ou de outro dono; home do usuário com permissão frouxa é corrigido para 0700 com aviso. Fecha SEC-003. Task 005.
+- `.env` e `config.yaml` gravados em duas fases com rollback (nunca ficam divergentes); temporários 0600 com `O_EXCL`; `.env` lido por fd com limite de 64 KiB.
+- Erros inesperados do setup viram mensagem fixa (classe + errno) e o Typer não imprime mais variáveis locais, então segredos não vazam em traceback.
+- Segredos digitados no assistente ficam fora de `os.environ`; `gh`/`git` do setup rodam com ambiente explícito (só `GITHUB_TOKEN`).
+- Loader de runtime alinhado: home com symlink faz o `.env` ser ignorado com aviso.
+- Clone existente em `repos/<owner>-<repo>` só é reutilizado se o `origin` bater (colisão `a-b/c` vs `a/b-c`).
+### Fixed
+- `.env` não-UTF-8 agora gera aviso em stderr (sem conteúdo) em vez de ser ignorado em silêncio.
+- `org/repo.git.git` é recusado; um único `.git` é removido do nome do repositório.
+- README: URL real do clone.
+### Added
+- `scripts/audit-deps.sh` (`pip-audit` sobre os pins do ambiente, falha fechada) e `.pip-audit-ignore` com expiração; extra `dev` com `pip-audit`.
+- Guardrails: teste AST para `typer.Typer(` sem `show_locals=False` e para E/S por caminho nos módulos do home.
+### Known limitations
+- `approvals/tokens.py` (`approval.key`), `config.load_raw`, `Database`/`state.db` e `init` ainda fazem E/S por caminho (task 008 e backlog).
+
 ## [0.2.2] - 2026-12-04
 ### Security
 - `.gitignore` passa a cobrir configuração local (`config.yaml`, `.env.*`, `state.db*`, `approval.key`, `.cve-agent/`); teste `tests/test_gitignore.py` trava a regra. Task 004.

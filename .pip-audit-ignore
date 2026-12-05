@@ -1,0 +1,4 @@
+# Excecoes datadas do pip-audit (D13). Uma por linha:
+#   ID  expira AAAA-MM-DD  motivo
+# Excecao expirada ou sem motivo faz o scripts/audit-deps.sh falhar.
+# (nenhuma excecao registrada)

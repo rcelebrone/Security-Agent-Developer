@@ -10,7 +10,7 @@ afetados, corrige com um agente de IA em um **git worktree isolado**, abre um **
 (`claude`, `gemini` ou `aider`). Recomendado: `bwrap` (`sudo apt install bubblewrap`) para o sandbox.
 
 ```bash
-git clone <url-do-repositorio> cve-agent && cd cve-agent
+git clone https://github.com/rcelebrone/Security-Agent-Developer.git && cd Security-Agent-Developer
 ./install.sh
 ```
 
@@ -127,3 +127,15 @@ Lockfiles suportados: package-lock/npm-shrinkwrap, yarn.lock (v1), pnpm-lock, re
 ```bash
 pytest --cov=cve_agent && ruff check . && mypy src
 ```
+
+### Auditoria de dependências
+
+```bash
+pip install -e ".[dev]" && scripts/audit-deps.sh
+```
+
+Executa `pip-audit --strict` sobre o ambiente instalado. Requer rede (PyPI/OSV) e fica **fora do
+pytest**, que roda offline. Falha fechada: qualquer CVE conhecido, ou impossibilidade de auditar
+(ex.: sem rede), termina com exit code diferente de 0. CVE sem correção disponível só passa com
+entrada datada e justificada em `.pip-audit-ignore` (`ID  expira AAAA-MM-DD  motivo`); entrada
+expirada volta a falhar.

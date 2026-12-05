@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cve-agent"
-version = "0.2.2"
+version = "0.2.3"
 description = "Agente autônomo de detecção e remediação de vulnerabilidades (CVE Auto-Patcher)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-cov>=5", "ruff>=0.5", "mypy>=1.10", "types-PyYAML", "types-defusedxml"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-cov>=5", "ruff>=0.5", "mypy>=1.10", "types-PyYAML", "types-defusedxml", "pip-audit>=2.7"]
 
 [project.scripts]
 cve-agent = "cve_agent.main:app"

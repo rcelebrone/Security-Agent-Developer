@@ -7,13 +7,13 @@ Nada aqui imprime, loga ou inclui segredos em mensagens de erro.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import re
 import shutil
 import stat
 import sys
-import tempfile
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,13 +26,13 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 
+from cve_agent import securefs
 from cve_agent.config import (
     Config,
     ConfigError,
     default_db_path,
     expand_env,
     home_dir,
-    load_raw,
 )
 from cve_agent.database import Database
 from cve_agent.notifications.base import (
@@ -67,9 +67,9 @@ _ENV_LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
 _BAD_VALUE = re.compile(r"[\x00\r\n']")
 
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
-_GH_URL = re.compile(rf"^https://github\.com/({_NAME})/({_NAME}?)(?:\.git)?/?$")
-_GH_SSH = re.compile(rf"^git@github\.com:({_NAME})/({_NAME}?)(?:\.git)?$")
-_GH_SHORT = re.compile(rf"^({_NAME})/({_NAME}?)(?:\.git)?$")
+_GH_URL = re.compile(rf"^https://github\.com/({_NAME})/({_NAME})/?$")
+_GH_SSH = re.compile(rf"^git@github\.com:({_NAME})/({_NAME})/?$")
+_GH_SHORT = re.compile(rf"^({_NAME})/({_NAME})/?$")
 _SAFE_BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}\Z")  # mesma regra do worktree
 _REPO_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -89,9 +89,10 @@ _URL_VAR = {
 }
 
 Runner = Callable[..., ProcResult]
+_MAX_CONFIG_BYTES = 1 << 20
 
 
-class SetupError(Exception):
+class SetupError(securefs.SecureFsError):
     """Erro apresentável ao usuário (nunca contém segredos)."""
 
 
@@ -115,63 +116,93 @@ def _parse_env(text: str) -> dict[str, str]:
     return out
 
 
-def write_env_file(values: Mapping[str, str], path: Path | None = None) -> Path:
-    """Mescla `values` no .env (dir 0700, arquivo 0600, escrita atômica)."""
-    path = path or env_path()
+def _check_env_values(values: Mapping[str, str]) -> None:
     for k, v in values.items():
         if k not in ENV_ALLOWLIST:
             raise SetupError(f"variável não permitida no .env: {k}")
         if not v or _BAD_VALUE.search(v):
             raise SetupError(f"valor inválido para {k} (vazio ou com aspas/quebra de linha)")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
-    merged = _parse_env(path.read_text()) if path.exists() else {}
+
+
+def _render_env(merged: Mapping[str, str]) -> bytes:
+    return "".join(f"{k}='{merged[k]}'\n" for k in sorted(merged)).encode("utf-8")
+
+
+def _merge_env(dfd: int, name: str, shown: Path, values: Mapping[str, str]) -> bytes:
+    """Lê o .env atual (UTF-8 estrito, 64 KiB; ilegível → erro, nunca sobrescreve) e mescla."""
+    current = securefs.secure_read(dfd, name, display=str(shown))
+    merged = _parse_env(current) if current else {}
     merged.update(values)
-    body = "".join(f"{k}='{merged[k]}'\n" for k in sorted(merged))
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".env.")  # mkstemp já cria com 0600
+    return _render_env(merged)
+
+
+def write_env_file(values: Mapping[str, str], path: Path | None = None) -> Path:
+    """Mescla `values` no .env (dir 0700, arquivo 0600, escrita atômica por fd; ADR 001 D1/D5)."""
+    path = path or env_path()
+    _check_env_values(values)
+    target = Path(os.path.abspath(path))
+    failure: str | None = None
     try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(body)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+        dfd = securefs.open_home(target.parent, create=True, fix_mode=True)
+        try:
+            securefs.write_atomic(dfd, target.name, _merge_env(dfd, target.name, target, values))
+        finally:
+            os.close(dfd)
+    except securefs.SecureFsError as exc:  # mensagens fixas; re-levantada fora do handler
+        failure = str(exc)
+    if failure is not None:
+        raise SetupError(failure)
     return path
 
 
 def load_env_file(
     path: Path | None = None, environ: MutableMapping[str, str] | None = None
 ) -> list[str]:
-    """Carrega o .env no ambiente: só chaves da allowlist e nunca sobrescreve o já exportado."""
+    """Carrega o .env no ambiente: só chaves da allowlist e nunca sobrescreve o já exportado.
+
+    Alinhado ao setup (ADR 001 D3/D4): o diretório é aberto por fd (sem seguir symlink, dono
+    = uid, sem `fchmod`) e o arquivo é lido via `securefs.secure_read` (64 KiB, UTF-8). Nunca
+    é fatal: qualquer problema vira aviso fixo em stderr (sem conteúdo) e `[]`.
+    """
     environ = os.environ if environ is None else environ
-    path = path or env_path()
+    if path is None:
+        directory, name = securefs.home_path(), ".env"
+        shown = directory / name
+    else:
+        shown = Path(os.path.abspath(path))
+        directory, name = shown.parent, shown.name
     try:
-        # O_NOFOLLOW: sem symlink · O_NONBLOCK: FIFO não trava o open · fstat no mesmo fd:
-        # só arquivo regular, do próprio usuário e sem acesso de grupo/outros (0600) — senão ignora.
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        dfd = securefs.open_home(directory, create=False, fix_mode=False)
+    except FileNotFoundError:
+        return []
+    except securefs.SecureFsError:
+        print(
+            f"aviso: {securefs.sanitize_path(directory)} ignorado "
+            "(link simbólico ou dono inesperado); aponte CVE_AGENT_HOME para o destino real",
+            file=sys.stderr,
+        )
+        return []
     except OSError:
         return []
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return []
-        if st.st_uid != os.getuid() or st.st_mode & 0o077:
-            print(
-                f"aviso: {path} ignorado (dono/permissões inseguras); corrija com: chmod 600 {path}",
-                file=sys.stderr,
-            )
-            return []
-        with os.fdopen(fd) as fh:  # assume a posse do fd (fecha ao sair)
-            fd = -1
-            data = _parse_env(fh.read())
-    except (OSError, UnicodeDecodeError):
+        text = securefs.secure_read(
+            dfd, name, strict=False, forbid_mode_bits=0o077, display=str(shown)
+        )
+    except securefs.InsecureModeError:
+        print(
+            f"aviso: {securefs.sanitize_path(shown)} ignorado (dono/permissões inseguras); "
+            f"corrija com: chmod 600 {securefs.quote_path(shown)}",
+            file=sys.stderr,
+        )
+        return []
+    except securefs.SecureFsError:  # symlink, FIFO/não-regular, dono alheio, erro de leitura
         return []
     finally:
-        if fd >= 0:
-            os.close(fd)
+        os.close(dfd)
+    if text is None:
+        return []
     loaded = []
-    for k, v in data.items():
+    for k, v in _parse_env(text).items():
         if k in ENV_ALLOWLIST and v and not environ.get(k):
             environ[k] = v
             loaded.append(k)
@@ -206,20 +237,88 @@ def parse_repo_ref(text: str) -> RepoRef:
         return RepoRef("local", path=local.resolve())
     for rx in (_GH_URL, _GH_SSH, _GH_SHORT):
         m = rx.match(text)
-        if m and ".." not in (m.group(1), m.group(2)):
-            return RepoRef("github", owner=m.group(1), repo=m.group(2))
+        if not m:
+            continue
+        owner, repo = m.group(1), m.group(2)
+        if repo.lower().endswith(".git"):  # remove exatamente um .git
+            repo = repo[:-4]
+        if repo.lower().endswith(".git"):
+            raise SetupError("nome de repositório inválido (termina com .git duplicado)")
+        if not repo or {owner, repo} & {".", ".."}:
+            raise SetupError("referência de repositório inválida (use https://github.com/org/repo)")
+        return RepoRef("github", owner=owner, repo=repo)
     raise SetupError("referência de repositório inválida (use https://github.com/org/repo)")
 
 
-def clone_repo(ref: RepoRef, run: Runner = run_cmd) -> Path:
-    """Clona em ~/.cve-agent/repos/<owner>-<repo> (reutiliza se já existir)."""
-    dest = home_dir() / "repos" / f"{ref.owner}-{ref.repo}"
-    if (dest / ".git").exists():
-        return dest
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    res = run(["gh", "repo", "clone", ref.slug, str(dest)], timeout=600)
+_STATE_FILES = ("state.db", "state.db-wal", "state.db-shm", "state.db-journal")
+_ORIGIN = re.compile(
+    rf"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    rf"({_NAME})/({_NAME})/?$",
+    re.IGNORECASE,
+)
+
+
+def _proc_env() -> dict[str, str]:
+    """Ambiente dos subprocessos (D9): sem as chaves da allowlist, exceto `GITHUB_TOKEN`."""
+    return {k: v for k, v in os.environ.items() if k not in ENV_ALLOWLIST or k == "GITHUB_TOKEN"}
+
+
+def _origin_slug(url: str) -> str | None:
+    """`owner/repo` normalizado (https/SSH, `.git` opcional, case-insensitive) ou None."""
+    m = _ORIGIN.match(url.strip())
+    if not m:
+        return None
+    owner, repo = m.group(1), m.group(2)
+    if repo.lower().endswith(".git"):
+        repo = repo[:-4]
+    return f"{owner}/{repo}".lower()
+
+
+def _check_state_files(home_fd: int) -> None:
+    """`state.db` e satélites do SQLite: nunca seguir link (inclusive dangling; D8d)."""
+    for name in _STATE_FILES:
+        st = securefs.fstatat_nofollow(home_fd, name)
+        if st is not None and not stat.S_ISREG(st.st_mode):
+            raise SetupError(f"{name} no home não é um arquivo regular (link simbólico?); recusado")
+
+
+def _clone_in(home_fd: int, ref: RepoRef, run: Runner) -> Path:
+    name = f"{ref.owner}-{ref.repo}"
+    repos = securefs.home_path() / "repos"
+    dest = repos / name
+    shown = securefs.sanitize_path(dest)
+    rfd = securefs.open_child_dir(home_fd, "repos", create=True, shown=str(repos))
+    try:
+        st = securefs.fstatat_nofollow(rfd, name)
+        if st is not None:
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+                raise SetupError(f"{shown} não é um diretório seu (link simbólico?); recusado")
+            cfd = securefs.open_child_dir(rfd, name, shown=str(dest))
+            try:
+                gst = securefs.fstatat_nofollow(cfd, ".git")
+            finally:
+                os.close(cfd)
+            if gst is not None:
+                if not stat.S_ISDIR(gst.st_mode):
+                    raise SetupError(f"{shown}/.git não é um diretório real; recusado")
+                res = run(
+                    ["git", "-C", str(dest), "remote", "get-url", "origin"],
+                    timeout=30,
+                    env=_proc_env(),
+                )
+                if not res.ok or _origin_slug(res.stdout) != ref.slug.lower():
+                    raise SetupError(f"o diretório {shown} pertence a outro repositório")
+                return dest
+    finally:
+        os.close(rfd)
+    env = _proc_env()
+    res = run(["gh", "repo", "clone", ref.slug, str(dest)], timeout=600, env=env)
     if not res.ok:
-        res = run(["git", "clone", f"https://github.com/{ref.slug}.git", str(dest)], timeout=600)
+        res = run(
+            ["git", "clone", f"https://github.com/{ref.slug}.git", str(dest)],
+            timeout=600,
+            env=env,
+        )
     if not res.ok:
         raise SetupError(
             f"não consegui clonar {ref.slug}: rode `gh auth login` (ou verifique o acesso) "
@@ -228,11 +327,31 @@ def clone_repo(ref: RepoRef, run: Runner = run_cmd) -> Path:
     return dest
 
 
+def clone_repo(ref: RepoRef, run: Runner = run_cmd, *, home_fd: int | None = None) -> Path:
+    """Clona em ~/.cve-agent/repos/<owner>-<repo>; reutiliza só se o `origin` for o mesmo repo."""
+    failure = ""
+    own = home_fd is None
+    try:
+        fd = securefs.open_home(create=True, fix_mode=True) if home_fd is None else home_fd
+        try:
+            return _clone_in(fd, ref, run)
+        finally:
+            if own:
+                os.close(fd)
+    except SetupError:
+        raise
+    except securefs.SecureFsError as exc:
+        failure = str(exc)
+    assert failure is not None
+    raise SetupError(failure)
+
+
 def detect_default_branch(path: Path, run: Runner = run_cmd) -> str:
-    res = run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=path)
+    env = _proc_env()
+    res = run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cwd=path, env=env)
     if res.ok and res.stdout.strip().startswith("origin/"):
         return res.stdout.strip().removeprefix("origin/")
-    res = run(["git", "branch", "--show-current"], cwd=path)
+    res = run(["git", "branch", "--show-current"], cwd=path, env=env)
     return res.stdout.strip() if res.ok and res.stdout.strip() else "main"
 
 
@@ -270,7 +389,7 @@ def check_prereqs(
     which: Callable[[str], str | None] = shutil.which, run: Runner = run_cmd
 ) -> list[Check]:
     gh = which("gh") is not None
-    gh_auth = gh and run(["gh", "auth", "status"]).ok
+    gh_auth = gh and run(["gh", "auth", "status"], env=_proc_env()).ok
     return [
         Check("git", which("git") is not None, True, "instale o git (apt install git)"),
         Check("gh", gh, False, "instale o GitHub CLI: https://cli.github.com"),
@@ -338,9 +457,10 @@ def _send_test(cfg: Config, kind: str) -> str | None:
     return asyncio.run(go())
 
 
-def _redact(text: str) -> str:
-    """Mascara qualquer segredo conhecido (ambiente da allowlist) + padrões genéricos."""
-    return Redactor([os.environ.get(k, "") for k in ENV_ALLOWLIST])(text)
+def _redact(text: str, env: Mapping[str, str] | None = None) -> str:
+    """Mascara qualquer segredo conhecido (ambiente da allowlist + overlay) + padrões genéricos."""
+    env = os.environ if env is None else env
+    return Redactor([env.get(k, "") for k in ENV_ALLOWLIST])(text)
 
 
 def _say(msg: str) -> None:
@@ -362,24 +482,73 @@ def _confirm(text: str, default: bool, opts: SetupOptions) -> bool:
 
 
 def _secret(var: str, label: str, opts: SetupOptions, secrets: dict[str, str]) -> None:
-    """Obtém segredo: já exportado/no .env → reaproveita; senão pergunta com entrada oculta."""
+    """Obtém segredo: já exportado/no .env → reaproveita; senão pergunta com entrada oculta.
+
+    O valor digitado vive só no overlay local `secrets` (nunca em `os.environ`; D9).
+    """
     if os.environ.get(var):
         if opts.yes or typer.confirm(f"  {var} já está definida. Reaproveitar?", default=True):
             _say(f"  [green]✓[/green] {var} já definida (reaproveitando)")
             return
     elif opts.yes:
         raise SetupError(f"modo --yes: exporte {var} antes de rodar")
-    value = str(typer.prompt(label, hide_input=True)).strip()
-    secrets[var] = value
-    os.environ[var] = value  # só nesta execução (teste de envio/validação)
+    secrets[var] = str(typer.prompt(label, hide_input=True)).strip()
 
 
-def _load_base(path: Path) -> dict[str, Any]:
-    if path.exists():
-        return load_raw(path)
+def _effective_env(secrets: Mapping[str, str]) -> dict[str, str]:
+    return {**os.environ, **secrets}
+
+
+def _safe_yaml(text: str, shown: str) -> dict[str, Any]:
+    ok = True
+    data: Any = None
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        ok = False
+    if not ok:  # fora do handler: o erro do YAML cita trechos do arquivo
+        raise SetupError(f"YAML inválido em {shown}; corrija ou remova o arquivo")
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise SetupError(f"{shown}: o topo do arquivo deve ser um mapeamento")
+    return data
+
+
+def _read_base(dirs: _Dirs, config_path: Path) -> tuple[dict[str, Any], bool]:
+    """Config atual via `secure_read` (1 MiB; dono só no home) ou o exemplo. (dados, existia)."""
+    shown = securefs.sanitize_path(config_path)
+    text = securefs.secure_read(
+        dirs.cfg_fd,
+        config_path.name,
+        max_bytes=_MAX_CONFIG_BYTES,
+        require_owner=dirs.cfg_fd == dirs.home_fd,
+        display=str(config_path),
+    )
+    if text is not None:
+        return _safe_yaml(text, shown), True
     example = Path(__file__).resolve().parents[2] / "config.example.yaml"
     data = yaml.safe_load(example.read_text()) if example.exists() else {}
-    return data if isinstance(data, dict) else {}
+    return (data if isinstance(data, dict) else {}), False
+
+
+class _Dirs:
+    """fds do home e do diretório do config (iguais quando o config vive no home)."""
+
+    def __init__(self) -> None:
+        self.home_fd = -1
+        self.cfg_fd = -1
+
+    def open(self, config_path: Path) -> None:
+        self.home_fd = securefs.open_home(create=True, fix_mode=True)
+        self.cfg_fd = securefs.open_dir_plain(config_path.parent, create=True, home_fd=self.home_fd)
+
+    def close(self) -> None:
+        if self.cfg_fd >= 0 and self.cfg_fd != self.home_fd:
+            os.close(self.cfg_fd)
+        if self.home_fd >= 0:
+            os.close(self.home_fd)
+        self.home_fd = self.cfg_fd = -1
 
 
 def _set_webhook(raw: dict[str, Any], entry: dict[str, Any]) -> None:
@@ -394,42 +563,55 @@ def _set_webhook(raw: dict[str, Any], entry: dict[str, Any]) -> None:
     raw["notifications"]["webhooks"] = hooks
 
 
-def _validate(raw: dict[str, Any]) -> Config:
+def _validate(raw: dict[str, Any], env: Mapping[str, str] | None = None) -> Config:
+    env = os.environ if env is None else env
+    detail: str | None = None
     try:
-        return Config.model_validate(expand_env(raw, dict(os.environ)))
+        return Config.model_validate(expand_env(raw, dict(env)))
     except ValidationError as exc:  # sem input_value: o config expandido contém segredos
-        det = "; ".join(
+        detail = "; ".join(
             f"{'.'.join(str(x) for x in e['loc'])}: {e['msg']}"
             for e in exc.errors(include_input=False)
         )
-        raise SetupError(f"configuração gerada é inválida: {det}") from None
-    except ConfigError as exc:
-        raise SetupError(f"configuração gerada é inválida: {exc}") from None
+    except ConfigError:
+        detail = "variável de ambiente ausente ou vazia"
+    raise SetupError(f"configuração gerada é inválida: {detail}")
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config.")
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+def _fixed_failure(exc: BaseException, home: Path) -> str:
+    """Mensagem fixa (D7): só classe e nome simbólico do errno; nunca `str(exc)`."""
+    code = getattr(exc, "errno", None)
+    kind = type(exc).__name__
+    if isinstance(code, int) and code in errno.errorcode:
+        kind += f"/{errno.errorcode[code]}"
+    return (
+        f"falha ao gravar/ler a configuração em {securefs.sanitize_path(home)} ({kind}); "
+        "nada sensível foi exibido"
+    )
 
 
 def run_wizard(
     opts: SetupOptions, *, run: Runner = run_cmd, sender: Sender | None = None
 ) -> SetupResult:
+    secrets: dict[str, str] = {}
+    dirs = _Dirs()
+    failure: str | None = None
     try:
-        return _wizard(opts, run, sender or _send_test, {})
-    except SetupError as exc:
-        raise SetupError(_redact(str(exc))) from None
+        return _wizard(opts, run, sender or _send_test, secrets, dirs)
+    except (KeyboardInterrupt, typer.Abort, typer.Exit):
+        raise
+    except securefs.SecureFsError as exc:  # inclui SetupError: mensagens fixas, sem segredo
+        failure = _redact(str(exc), _effective_env(secrets))
+    except Exception as exc:  # 2ª camada (D7): OSError, ConfigError, sqlite3, Unicode, YAML, ...
+        failure = _fixed_failure(exc, securefs.home_path())
+    finally:
+        dirs.close()
+    # fora dos handlers: sem __context__/__cause__ (a exceção original pode ter dados sensíveis)
+    raise SetupError(failure)
 
 
 def _wizard(
-    opts: SetupOptions, run: Runner, sender: Sender, secrets: dict[str, str]
+    opts: SetupOptions, run: Runner, sender: Sender, secrets: dict[str, str], dirs: _Dirs
 ) -> SetupResult:
     _say("[bold]cve-agent setup[/bold] — vamos deixar tudo pronto em poucos passos.\n")
 
@@ -445,9 +627,12 @@ def _wizard(
     if not have["git"]:
         raise SetupError("git é obrigatório. Instale e rode o setup novamente.")
 
-    raw = _load_base(opts.config_path)
-    if opts.config_path.exists() and not _confirm(
-        f"\nJá existe config em {opts.config_path}. Atualizar (mantém o que você não alterar)?",
+    dirs.open(opts.config_path)  # home por fd: recusa symlink/dono alheio (D1/D2)
+    _check_state_files(dirs.home_fd)
+    raw, existed = _read_base(dirs, opts.config_path)
+    if existed and not _confirm(
+        f"\nJá existe config em {escape(securefs.sanitize_path(opts.config_path))}. "
+        "Atualizar (mantém o que você não alterar)?",
         True,
         opts,
     ):
@@ -504,7 +689,7 @@ def _wizard(
         if not (have["gh"] or have["gh autenticado"]):
             _say("  [yellow]gh ausente:[/yellow] tentarei `git clone` via https.")
         _say(f"  clonando {ref.slug} ...")
-        path = clone_repo(ref, run)
+        path = clone_repo(ref, run, home_fd=dirs.home_fd)
     else:
         assert ref.path is not None
         path = ref.path
@@ -561,7 +746,7 @@ def _wizard(
         var = _URL_VAR[kind]
         _secret(var, f"URL do webhook {kind} (oculta)", opts, secrets)
         try:
-            validate_webhook_url(os.environ[var])
+            validate_webhook_url(_effective_env(secrets)[var])
         except ValueError:
             raise SetupError("a URL do webhook deve usar https") from None
         _set_webhook(raw, {"type": kind, "url": f"${{{var}}}", "enabled": True})
@@ -577,24 +762,47 @@ def _wizard(
                 "enabled": True,
             },
         )
-    cfg = _validate(raw)
+    cfg = _validate(raw, _effective_env(secrets))
     if kind != "none" and _confirm("  Enviar uma mensagem de teste agora?", not opts.yes, opts):
         err = sender(cfg, kind)
         if err is None:
             _say("  [green]✓ mensagem de teste enviada[/green]")
         else:
-            _say(f"  [red]✗ falhou:[/red] {escape(_redact(err))}")
+            _say(f"  [red]✗ falhou:[/red] {escape(_redact(err, _effective_env(secrets)))}")
             if not _confirm("  Salvar mesmo assim?", False, opts):
                 raise SetupError("setup cancelado; confira o webhook e rode de novo")
 
-    # 5) gravar
+    # 5) gravar (prepare/commit com rollback do .env; Database criado no prepare — D6)
     _say("\n[bold]5/5 Salvando[/bold]")
+    cfg_bytes = yaml.safe_dump(raw, sort_keys=False, allow_unicode=True).encode("utf-8")
+    home_fd = dirs.home_fd
+
+    def prepare_db() -> None:
+        _check_state_files(home_fd)
+        Database(default_db_path()).close()
+
     if secrets:
-        write_env_file(secrets)
-        _say(f"  segredos em {env_path()} (permissão 0600): {', '.join(sorted(secrets))}")
-    _atomic_write(opts.config_path, yaml.safe_dump(raw, sort_keys=False, allow_unicode=True))
-    _say(f"  config em {opts.config_path}")
-    Database(default_db_path()).close()
+        _check_env_values(secrets)
+        env_bytes = _merge_env(home_fd, ".env", env_path(), secrets)
+        securefs.commit_pair(
+            home_fd,
+            ".env",
+            env_bytes,
+            dirs.cfg_fd,
+            opts.config_path.name,
+            cfg_bytes,
+            before_commit=prepare_db,
+        )
+        del env_bytes
+        _say(
+            f"  segredos em {escape(securefs.sanitize_path(env_path()))} "
+            f"(permissão 0600): {', '.join(sorted(secrets))}"
+        )
+    else:
+        securefs.remove_orphans(dirs.cfg_fd)
+        prepare_db()
+        securefs.write_atomic(dirs.cfg_fd, opts.config_path.name, cfg_bytes)
+    _say(f"  config em {escape(securefs.sanitize_path(opts.config_path))}")
 
     _say("\n[bold green]Pronto![/bold green] Próximos passos:")
     _say("  cve-agent status     # confere a configuração")

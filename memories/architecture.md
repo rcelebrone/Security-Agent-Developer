@@ -22,11 +22,15 @@
 
 - [2026-12-04][bootstrap] Ver task 001: entrada não confiável = texto de CVE/feeds/saída de testes. Controles: allowlist de ferramentas do agente, delimitadores aleatórios no prompt, `shell=False` nos subprocessos (exceto `sh -c test_command` do config confiável), ambiente do agente sem tokens, redação de segredos em logs, defusedxml, https obrigatório em webhooks, tokens HMAC de uso único (decisão atômica no SQLite), GET de aprovação não decide.
 - [2026-12-04][Task 002] `~/.cve-agent/.env` (0600, allowlist de chaves, carregado no callback global da CLI sem sobrescrever o ambiente): ameaças tratadas = injeção via valor, chave fora da allowlist, symlink/FIFO/permissão frouxa (SEC-001/005). Residual: SEC-003 (P3). Ver nó `setup-wizard-secrets`.
+- [2026-12-04][Task 005] Threat modeling do hardening do setup (symlink/gravação transacional): decisão-base mantida (recusar symlink; duas fases). Requisitos SEC-001..012 em `docs/todo/005-pendencias-pos-publicacao/security-review.md`: E/S por fd (`O_NOFOLLOW`, `dir_fd`), rollback pré-alocado, validar filhos do home (`repos/`, `state.db`, `config.yaml`), segredos fora de `os.environ`/subprocessos, **Typer sem locals em traceback** (High). ADR 001 aceitável após rev. 2. Pendente: decisões do usuário (SEC-004/002/009). [SUPERSEDED em 2026-12-04 pela entrada abaixo]
+- [2026-12-04][Task 005] ADR 001 rev. 2 **Aceito**: decisões do usuário tomadas (SEC-002/003/004/009c recomendado; SEC-007 mitigar; OM-SEC-1..3 aprovadas). Controles: módulo `securefs` (E/S por fd, `O_NOFOLLOW`, `dir_fd`), commit em duas fases com rollback por hardlink, overlay de segredos fora de `os.environ`, Typer sem locals + teste AST, `pip-audit` (extra dev, fail-closed). Resíduos aceitos: pais symlinkados, kill entre dois `replace`, atacante do mesmo uid.
 
 ## Dívida Técnica
 <!-- Registrada pelo Architect: [AAAA-MM-DD][Task NNN] descrição — impacto — sugestão. O Tech Lead prioriza (P2/P3). -->
 
 - [2026-12-04][bootstrap] Sem dívida registrada ainda.
+- [2026-12-04][Task 005] Runtime fora do loader (`config.load_raw`, `Database`/`state.db`, `init`) ainda faz E/S do home por caminho (sem `securefs`); guardrail AST (ADR 001 D11) cobre só os módulos listados — impacto baixo (atacante precisa escrever no home) — sugestão: task futura migrando esses módulos e ampliando a lista do guardrail (P3).
+- [2026-12-04][Task 005→008] `approvals/tokens.py` (`load_or_create_secret`, chamado por `runtime.py:76`) lê/cria o segredo HMAC `approval.key` no home por caminho: segue symlink, não checa dono nem `S_ISREG` (FIFO trava), aceita chave vazia/curta (SEC-013, Medium, pré-existente) — permite forjar tokens de aprovar/negar se alguém escrever no home — sugestão: **task 008** (migrar para `securefs`; incluir `sandbox.py:77-85` `shutil.copyfile` de credenciais, Info). Em `KNOWN_DEBT` do guardrail.
 - [2026-12-04][Task 002] SEC-003 (symlink/transacionalidade do setup, P3) e `.env` não-UTF8 sem aviso (P3) — impacto baixo (exige escrita local em ~/.cve-agent) — sugestão: task de hardening do setup.
 
 ## Deploy

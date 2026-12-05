@@ -28,7 +28,12 @@ from cve_agent.runtime import build_runtime
 from cve_agent.sandbox import SandboxError
 from cve_agent.setup_wizard import SetupError, SetupOptions, load_env_file, run_wizard
 
-app = typer.Typer(help="Agente autônomo de detecção e remediação de CVEs.", no_args_is_help=True)
+app = typer.Typer(
+    help="Agente autônomo de detecção e remediação de CVEs.",
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
+    pretty_exceptions_show_locals=False,
+)
 console = Console()
 err = Console(stderr=True)
 

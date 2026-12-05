@@ -104,6 +104,8 @@ def test_clone_repo_uses_argv_and_reuses(tmp_path):
     calls = []
 
     def fake(argv, **kw):
+        if "get-url" in argv:  # reutilização só com o mesmo `origin` (ADR 001 D8c)
+            return ProcResult(0, "https://github.com/org/repo.git\n", "")
         calls.append(list(argv))
         (home_dir() / "repos" / "org-repo" / ".git").mkdir(parents=True)
         return ProcResult(0, "", "")
