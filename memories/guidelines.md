@@ -12,6 +12,7 @@
 
 - [2026-12-04][bootstrap] Convenções: `from __future__ import annotations`; subprocessos sempre com argv em lista via `cve_agent.proc` (sem shell); código novo com testes (httpx.MockTransport para HTTP, git real em tmp_path para git_ops); IDs de CVE validados antes de virar nome de branch; nunca logar URLs de webhook/tokens (mensagens de erro sem URL); estado de CVE só muda via `Database.set_status`.
 - [2026-12-04][Task 002] Segredos: nunca em config.yaml/logs/erros; arquivos de segredo só são lidos via `fstat` no mesmo fd com `S_ISREG`+dono+0600 e `O_NOFOLLOW|O_NONBLOCK` — detalhes em `memories/implementations/setup-wizard-secrets.md`. Erros do pydantic: `errors(include_input=False)`.
+- [2026-12-04][Task 003] Instalação: mudança em `install.sh`/README de instalação exige smoke em **clone limpo** (`git clone` + `CVE_AGENT_HOME` temporário + `./install.sh --yes --repo <path> --ai claude --notify none`) — o working tree mascarou o defeito do `python3-venv` ausente; `install.sh` não tem teste automatizado (dívida P3: avaliar um smoke script).
 
 ## 🎭 Personalidade e Tom de Voz
 
