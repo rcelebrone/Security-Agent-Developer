@@ -47,3 +47,4 @@
 
 ---
 **Instrução para a Squad:** consulte e atualize este arquivo nas decisões técnicas de base (Architect, Security, Ops). Requisitos não-funcionais são memória viva rigorosa deste arquivo.
+- [2026-12-07][Task 008] Dívida de `approval.key`, `Database`, `config.load_raw`, `init` e sandbox **quitada** (`KNOWN_DEBT = ()`). Residuais P3 (backlog): SEC-041 (mensagem "divergente" cita backup já consumido após KeyboardInterrupt), SEC-042 (`_copy_backup` sem teto), SEC-043 (dica "remova a linha K"), Review F2 (duplicação em `database.py:70-102`) e F3 (`config.py:192` detecta symlink por texto da exceção), QA D2/D3 (CRLF na chave sem motivo explícito; lacunas de teste de fronteira `now == exp` e `fchmod 0600` de satélite), OM-REV-1..5, OM-QA-1..4, OM-SEC-8..12. Resíduo aceito: sqlite abre `state.db` por caminho.

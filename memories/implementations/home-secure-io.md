@@ -16,8 +16,13 @@ harness:
   - "tests/test_setup_commit.py"
   - "tests/test_setup_errors.py"
   - "scripts/audit-deps.sh"
-updated_at: 2026-12-04
-tasks: [005]
+  - "scripts/check.sh"
+  - "scripts/mutation-securefs.py"
+  - "tests/test_securefs_key.py"
+  - "tests/test_commit_pair_invariants.py"
+  - "tests/test_env_roundtrip.py"
+updated_at: 2026-12-07
+tasks: [005, 008]
 ---
 
 # E/S segura do home (securefs)
@@ -37,3 +42,8 @@ tasks: [005]
 
 ### [2026-12-04][Task 005] Dívida conhecida (task 008/009)
 - `approvals/tokens.py` (`approval.key`, SEC-013 Medium), `config.load_raw`, `Database`/`state.db`, `init` ainda por caminho; estão em `KNOWN_DEBT` do guardrail. Achados Low: SEC-014 (`.env` e quebras de linha Unicode), SEC-015 (`CVE_AGENT_HOME=""`), SEC-016, SEC-017.
+
+### [2026-12-07][Task 008] `approval.key`, `Database`, `config`, `init` e sandbox também passam por `securefs`; `KNOWN_DEBT = ()`
+- **Regra:** `approval.key` só via `load_or_create_key(_in_home)` (`KeyFileError` de mensagem fixa; criação `O_EXCL` + `link`; `fix_mode` só no home exato, nunca no caminho de requisição — SEC-040). `Database(path, harden_parent=True)` só em main/runtime/setup, nunca server/service; sqlite abre por caminho, então: validar por fd, pré-criar ("criado por mim"), recheck dev/ino antes de `_migrate`. `.env` recusa separadores Unicode/C0/C1/`\t`/`'`. Backup `.cve-agent-rollback-*` nunca é apagado. Sandbox copia credenciais só se regulares (1 MiB/16 MiB).
+- **Fonte:** Security SEC-018..043, QA, Review da task 008 · ADR 001 rev. 3 emendada (D14–D20)
+- **Harness:** `scripts/check.sh` (gate único), `scripts/mutation-securefs.py` (rodar com `.venv/bin/python`; 187 mutantes, 0 injustificados), `tests/test_securefs_guardrail.py` (allowlist teto 6)

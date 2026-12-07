@@ -1,10 +1,10 @@
 # Task 008 — Melhorias pós-verificação da 005 (inclui hardening do `approval.key`)
 
 **Tipo:** refactor <!-- hardening de segurança + guardrails + qualidade; sem mudança funcional além das correções listadas -->
-**Status:** 🚚 aprovada-para-entrega
+**Status:** 📦 entregue
 **Prioridade:** P2 · **Branch:** fix/008-melhorias-pos-verificacao-005 · **Criada:** 2026-12-04
 **Retomar em:** —
-**Retro:** —
+**Retro:** n/a
 
 ## Demanda
 Usuário (2026-12-04, antes de dormir): "segue outra onda com as melhorias, quando terminar, fecha novamente o ciclo e faz outro push pra main … faça de forma autônoma."
@@ -59,23 +59,23 @@ O usuário está ausente. Decisões de segurança abaixo seguem **a política qu
 - Sem PII; sem dependência nova em runtime; sem regressão de cobertura (baseline 93%; `securefs` ≥ 90%); `ruff format --check .` verde no repo inteiro ao final.
 
 ## DoD (Critérios de Aceite)
-- [ ] **CA-1** (I1): `approval.key` só é lido/criado por `securefs`; os casos do Gate 3 (symlink, dangling, FIFO, dono alheio, bits frouxos, vazia/curta) falham com mensagem fixa sem vazar conteúdo; chave válida existente continua aceita.
-- [ ] **CA-2** (I1): `KNOWN_DEBT` do guardrail reduzido; todo módulo migrado está em `HOME_MODULES`; o restante tem motivo registrado.
-- [ ] **CA-3** (I2): teste de ida e volta do `.env` com todos os separadores Unicode; valor com separador é recusado.
-- [ ] **CA-4** (I3): `CVE_AGENT_HOME=""` usa o home padrão (teste).
-- [ ] **CA-5** (I4): mensagem de estado divergente cita o nome do backup; limpeza de órfãos não o remove (teste).
-- [ ] **CA-6** (I5): `audit-deps.sh` usa JSON e `$PYTHON -m pip_audit`; teste com `pip-audit` falso cobre exit 0/1/2/3/4; README descreve o comportamento real.
-- [ ] **CA-7** (I6): cópia de credenciais no sandbox não segue symlink (teste).
-- [ ] **CA-8** (I7): após falha de commit, `listdir(home)` volta ao estado anterior (teste).
-- [ ] **CA-9** (I8): `KeyboardInterrupt` após o 1º `replace` não deixa `.env` novo com `config.yaml` antigo (teste) — ou ADR registra a limitação com justificativa.
-- [ ] **CA-10** (I9): README e ADR 001 (nota D13 + decisões novas) atualizados.
-- [ ] **CA-11** (I10): `assert` morto removido; teste de traceback usa `format_exception` real.
-- [ ] **CA-12** (I11): detector do guardrail cobre `Path(...)` e allowlist mais estrita; testes sintéticos para cada violação.
-- [ ] **CA-13** (I12): `CVE_AGENT_DEBUG=1` mostra classe+traceback sem locals/valores; padrão inalterado (teste com sentinela).
-- [ ] **CA-14** (I13/I14): `write_env_file` documentado e testado; `ruff format --check .` verde no repo inteiro; `scripts/check.sh` existe, roda os 4 gates e está no README.
-- [ ] **CA-15** (I15): teste e2e subprocess: falha da 2ª gravação e ausência de segredo em stdout/stderr/environ.
-- [ ] **CA-16** (I16): `scripts/mutation-securefs.py` roda offline; todos os mutantes mortos ou sobreviventes justificados; resultado colado em Evidências.
-- [ ] **CA-17**: suíte completa, `ruff check`, `ruff format --check`, `mypy` verdes; cobertura total ≥ 93%; Security LIBERADO (0 Critical/0 High).
+- [x] **CA-1** (I1): `approval.key` só é lido/criado por `securefs`; os casos do Gate 3 (symlink, dangling, FIFO, dono alheio, bits frouxos, vazia/curta) falham com mensagem fixa sem vazar conteúdo; chave válida existente continua aceita.
+- [x] **CA-2** (I1): `KNOWN_DEBT` do guardrail reduzido; todo módulo migrado está em `HOME_MODULES`; o restante tem motivo registrado.
+- [x] **CA-3** (I2): teste de ida e volta do `.env` com todos os separadores Unicode; valor com separador é recusado.
+- [x] **CA-4** (I3): `CVE_AGENT_HOME=""` usa o home padrão (teste).
+- [x] **CA-5** (I4): mensagem de estado divergente cita o nome do backup; limpeza de órfãos não o remove (teste).
+- [x] **CA-6** (I5): `audit-deps.sh` usa JSON e `$PYTHON -m pip_audit`; teste com `pip-audit` falso cobre exit 0/1/2/3/4; README descreve o comportamento real.
+- [x] **CA-7** (I6): cópia de credenciais no sandbox não segue symlink (teste).
+- [x] **CA-8** (I7): após falha de commit, `listdir(home)` volta ao estado anterior (teste).
+- [x] **CA-9** (I8): `KeyboardInterrupt` após o 1º `replace` não deixa `.env` novo com `config.yaml` antigo (teste) — ou ADR registra a limitação com justificativa.
+- [x] **CA-10** (I9): README e ADR 001 (nota D13 + decisões novas) atualizados.
+- [x] **CA-11** (I10): `assert` morto removido; teste de traceback usa `format_exception` real.
+- [x] **CA-12** (I11): detector do guardrail cobre `Path(...)` e allowlist mais estrita; testes sintéticos para cada violação.
+- [x] **CA-13** (I12): `CVE_AGENT_DEBUG=1` mostra classe+traceback sem locals/valores; padrão inalterado (teste com sentinela).
+- [x] **CA-14** (I13/I14): `write_env_file` documentado e testado; `ruff format --check .` verde no repo inteiro; `scripts/check.sh` existe, roda os 4 gates e está no README.
+- [x] **CA-15** (I15): teste e2e subprocess: falha da 2ª gravação e ausência de segredo em stdout/stderr/environ.
+- [x] **CA-16** (I16): `scripts/mutation-securefs.py` roda offline; todos os mutantes mortos ou sobreviventes justificados; resultado colado em Evidências.
+- [x] **CA-17**: suíte completa, `ruff check`, `ruff format --check`, `mypy` verdes; cobertura total ≥ 93%; Security LIBERADO (0 Critical/0 High).
 
 ## Notas do Architect
 **Gate validado:** `## Gate de Completude` presente, 5 respostas escritas, premissas [A1..A4] com justificativa. **Fast-track: não** (toca § Superfícies Sensíveis: segredos/chaves, persistência, entrada→saída `.env`, integração de credenciais). 🔒 Security entra com threat modeling antes da implementação. **Sem bloqueio:** nenhuma decisão fora do mandato; decisões novas do Architect estão em [A5..A10] (revisáveis, nada irreversível). Decisões formais: **ADR 001 rev. 3** (D13 nota + D14–D20); não criei ADR 002 porque `approval.key`, `Database` e `config` são a *adoção* de D11 (cuja "dívida" a rev. 2 listou explicitamente), não um componente novo — um único ADR mantém a rastreabilidade SEC→decisão num lugar só.
@@ -290,7 +290,7 @@ Todas viáveis; nenhuma exigiu alternativa. ADR 001 emendado (D13 nota, D14–D2
 - [x] QA aprovado (`qa-report.md`)
 - [x] Security liberado (`security-review.md` — re-auditoria SEC-018..039 sobre `securefs.py`, `database.py`, `tokens.py`, `sandbox.py`, `audit-deps.sh`, `setup_wizard.py`)
 - [x] Review aprovado (`review.md`)
-- [ ] Entrega fechada + DoD validado pelo PO
+- [x] Entrega fechada + DoD validado pelo PO
 
 ## Riscos Aceitos
 - nenhum
@@ -354,3 +354,6 @@ README.md; docs/adr/001-*.md; memories/architecture.md; scripts/{audit-deps.sh,a
 - 2026-12-07 — Developer: em-implementacao → em-implementacao — join J2 da onda 2 (G6..G9; T018–T030 [x]); 790 passed + 1 falha esperada (guardrail/sandbox → G5b); harden_parent ligado só em main/runtime/setup; 2 testes legados ajustados. Onda 3 (G5b, G10) liberada (checkpoint/008-pre-w3).
 - 2026-12-07 — Developer: em-implementacao → em-verificacao — onda 3 e join final concluídos (T032–T035 [x]; T031 não existe por desenho); check.sh verde (841 passed, cobertura 94%), mutação 0 injustificados, audit-deps real EXIT=0. Fan-out de verificação (QA ∥ Security ∥ Review) despachado.
 - 2026-12-07 — Tech Lead: em-verificacao → aprovada-para-entrega — join: QA ✅ (It. 1/3, 0 Sev1/2), Security ✅ (It. 2/3, 0 Critical/High), Review ✅ APPROVED (It. 1/3). Delta pós-gates (baixo risco, re-verificado): README F1 corrigido + seção de efeitos visíveis (F5); SEC-040 (`load_or_create_key_in_home` só aplica `fix_mode` ao home exato) + teste novo; `check.sh` 842 passed, mutação 187 (178 mortos, 3 timeouts, 6 justificados, 0 injustificados). D1 do QA = F1 (resolvido). Backlog (não bloqueante): SEC-041/042/043, F2/F3, D2/D3, OM-REV/QA/SEC → P3.
+- 2026-12-07 — Ops: aprovada-para-entrega → aprovada-para-entrega — ciclo local fechado: 0.2.4, CHANGELOG, commit f2c8aef (hook semântico ✅; stage sem .env/config/state.db/approval.key). Gate [S] por mandato de autonomia; sem deploy remoto.
+- 2026-12-07 — PO: aprovada-para-entrega → entregue — DoD CA-1..CA-17 [x] (qa-report com evidência por CA; CA-6/CA-10 parciais no QA por README:143, corrigido antes do commit). Premissas A1..A16 sinalizadas ao usuário no resumo final.
+- 2026-12-07 — Tech Lead: entregue → entregue — compound: nó `home-secure-io` + INDEX + dívida em architecture.md atualizados; task arquivada em docs/done/.
