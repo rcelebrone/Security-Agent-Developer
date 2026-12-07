@@ -13,11 +13,16 @@ from __future__ import annotations
 
 import re
 import sys
-from datetime import date
+from datetime import date, timedelta
 
+# Teto de expiracao a frente (A14): excecao eterna nao e excecao.
+MAX_DAYS = 180
+
+# re.ASCII + [0-9]: digitos/espacos Unicode nao casam (SEC-034).
 _LINE = re.compile(
-    r"^(?P<id>(?:CVE-\d{4}-\d{4,}|GHSA(?:-[a-z0-9]{4}){3}|PYSEC-\d{4}-\d+))"
-    r"\s+expira\s+(?P<date>\d{4}-\d{2}-\d{2})\s+(?P<reason>\S.*)$"
+    r"(?P<id>(?:CVE-[0-9]{4}-[0-9]{4,}|GHSA(?:-[a-z0-9]{4}){3}|PYSEC-[0-9]{4}-[0-9]+))"
+    r"\s+expira\s+(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})\s+(?P<reason>\S.*)",
+    re.ASCII,
 )
 
 
@@ -31,7 +36,7 @@ def parse_ignore(text: str, today: date) -> list[str]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        m = _LINE.match(line)
+        m = _LINE.fullmatch(line)
         if not m:
             raise IgnoreError(f"linha {n}: formato invalido (ID  expira AAAA-MM-DD  motivo)")
         try:
@@ -40,6 +45,8 @@ def parse_ignore(text: str, today: date) -> list[str]:
             raise IgnoreError(f"linha {n}: data de expiracao invalida") from None
         if expires < today:
             raise IgnoreError(f"linha {n}: excecao {m['id']} expirada em {m['date']}")
+        if expires > today + timedelta(days=MAX_DAYS):
+            raise IgnoreError(f"linha {n}: expiracao de {m['id']} alem do teto de {MAX_DAYS} dias")
         ids.append(m["id"])
     return ids
 

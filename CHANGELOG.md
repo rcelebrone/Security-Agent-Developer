@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.4] - 2026-12-07
+### Security
+- `approval.key` passa a ser lida/criada por `securefs`: symlink, dangling, FIFO, diretório, bits frouxos, dono alheio, vazia, curta, não-hex ou grande demais viram erro fatal de mensagem fixa; criação concorrente segura (`O_EXCL` + publicação por `link`). `ApprovalServer` falha fechado (500 genérico). Fecha SEC-013. Task 008.
+- `Database`/`state.db`, `config.load_raw` e `init` migrados para E/S segura: `state.db`, `-wal`, `-shm`, `-journal` symlink/FIFO/dono alheio são recusados; recheck de inode antes da migração; `config.yaml` symlinkado é recusado em `init --force`. Guardrail AST com `KNOWN_DEBT = ()`.
+- Sandbox: credenciais do Claude copiadas sem seguir symlink, só arquivo regular (limites 1 MiB / 16 MiB), 0600.
+- `.env`: separadores de linha Unicode e controles (C0/C1, U+2028/9, substitutos) recusados; ida e volta testada. `CVE_AGENT_HOME=""` usa o home padrão.
+- Rollback do setup: backup `.cve-agent-rollback-*` preservado e citado pelo nome na mensagem de estado divergente; `KeyboardInterrupt` coberto; `state.db` criado só pela execução é removido na falha.
+- `CVE_AGENT_DEBUG=1` mostra só classe e `arquivo:linha em função`.
+- `scripts/audit-deps.sh` hermético (`$PYTHON -m pip_audit`, JSON, falha fechada, exit 0..4, teto de 180 dias no `.pip-audit-ignore`).
+### Changed (efeitos visíveis)
+- `approval.key` inválida agora aborta (antes era aceita); para rotacionar, remova o arquivo.
+- `.env` legado com valor vazio, `\t` ou separador Unicode falha no merge do setup, citando só a chave.
+- Em runtime o home exato é corrigido para 0700, com aviso. Credenciais symlinkadas no sandbox são puladas com aviso.
+### Added
+- `scripts/check.sh` (ruff + format + mypy + pytest), `scripts/mutation-securefs.py` (187 mutantes, 0 injustificados), `scripts/audit_report.py`, `diagnostics.py`.
+### Notes
+- Decisões A1..A16 desta versão foram tomadas sob mandato de autonomia (usuário ausente) e aguardam revisão; ver `docs/done/008-melhorias-pos-verificacao-005/task.md`.
+
 ## [0.2.3] - 2026-12-04
 ### Security
 - Novo módulo `securefs` (E/S do home por fd, `O_NOFOLLOW`, `dir_fd`): o setup recusa `~/.cve-agent` e filhos (`repos/`, `state.db*`, `config.yaml`) que sejam symlink ou de outro dono; home do usuário com permissão frouxa é corrigido para 0700 com aviso. Fecha SEC-003. Task 005.
@@ -16,7 +34,7 @@
 - `scripts/audit-deps.sh` (`pip-audit` sobre os pins do ambiente, falha fechada) e `.pip-audit-ignore` com expiração; extra `dev` com `pip-audit`.
 - Guardrails: teste AST para `typer.Typer(` sem `show_locals=False` e para E/S por caminho nos módulos do home.
 ### Known limitations
-- `approvals/tokens.py` (`approval.key`), `config.load_raw`, `Database`/`state.db` e `init` ainda fazem E/S por caminho (task 008 e backlog).
+- `approvals/tokens.py` (`approval.key`), `config.load_raw`, `Database`/`state.db` e `init` ainda faziam E/S por caminho (resolvido na 0.2.4).
 
 ## [0.2.2] - 2026-12-04
 ### Security

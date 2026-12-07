@@ -7,6 +7,7 @@ a decisão só ocorre no POST do formulário.
 from __future__ import annotations
 
 import html
+import sqlite3
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +17,7 @@ from typing import Any
 
 from cve_agent.approvals.tokens import verify_token
 from cve_agent.database import Database
+from cve_agent.securefs import SecureFsError
 
 _HEADERS = {
     "Cache-Control": "no-store",
@@ -33,6 +35,18 @@ def _page(body: str) -> bytes:
         "<style>body{font-family:sans-serif;max-width:40rem;margin:3rem auto}"
         "button{font-size:1.1rem;padding:.5rem 1.2rem}</style>" + body
     ).encode()
+
+
+def _fail_closed(handler: Any, method: Any) -> None:
+    """Falha de banco/E-S segura => 500 genérico e fixo (fail-closed, SEC-023): sem traceback,
+    sem detalhe da exceção, sem log com o caminho (que carrega o token) e sem decisão aplicada."""
+    failed = False
+    try:
+        method()
+    except (SecureFsError, sqlite3.Error):
+        failed = True
+    if failed:
+        handler._send(500, _page("<p>Erro interno. Tente novamente mais tarde.</p>"))
 
 
 def make_handler(db_path: Path, secret: bytes) -> type[BaseHTTPRequestHandler]:
@@ -59,6 +73,9 @@ def make_handler(db_path: Path, secret: bytes) -> type[BaseHTTPRequestHandler]:
             return token, verify_token(secret, token, time.time())
 
         def do_GET(self) -> None:  # noqa: N802
+            _fail_closed(self, self._get)
+
+        def _get(self) -> None:
             token, parsed = self._token()
             if not parsed:
                 return self._send(404, _page("<p>Link inválido ou expirado.</p>"))
@@ -83,6 +100,9 @@ def make_handler(db_path: Path, secret: bytes) -> type[BaseHTTPRequestHandler]:
             )
 
         def do_POST(self) -> None:  # noqa: N802
+            _fail_closed(self, self._post)
+
+        def _post(self) -> None:
             _, parsed = self._token()
             if not parsed:
                 return self._send(404, _page("<p>Link inválido ou expirado.</p>"))

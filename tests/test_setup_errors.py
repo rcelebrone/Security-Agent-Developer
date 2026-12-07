@@ -149,7 +149,7 @@ def test_configerror_from_load_is_converted(tmp_path, home, monkeypatch, capsys)
 
 
 def test_sqlite_error_is_converted_without_message(tmp_path, home, monkeypatch, capsys):
-    def boom(path):
+    def boom(path, **kwargs):  # aceita harden_parent (task 008, J2)
         raise sqlite3.OperationalError(f"disk I/O {SENTINEL}")
 
     monkeypatch.setattr(sw, "Database", boom)
@@ -350,3 +350,74 @@ def test_http_webhook_in_overlay_rejected_without_leaking(tmp_path, home, monkey
     assert "https" in str(ei.value)
     assert_clean(ei.value, capsys)
     assert "CUSTOM_WEBHOOK_URL" not in os.environ
+
+
+# ───────────── T027: CVE_AGENT_DEBUG e limpeza (I10/I12, SEC-032) ─────────────
+
+
+def _boom_with_local(*a, **k):
+    leaked_local = f"LOCAL-{SENTINEL}"  # noqa: F841
+    raise RuntimeError(f"inesperado {SENTINEL}", WEBHOOK)
+
+
+def test_debug_default_emits_nothing_extra(tmp_path, home, monkeypatch, capsys):
+    monkeypatch.setattr(sw, "_merge_env", _boom_with_local)
+    repo = make_repo(tmp_path)
+    with pytest.raises(sw.SetupError) as ei:
+        _run(monkeypatch, home, repo)
+    assert "setup_wizard.py:" not in capsys.readouterr().err
+    assert_clean(ei.value)
+
+
+@pytest.mark.parametrize("value", ["0", "true", "yes", "1 ", ""])
+def test_debug_only_exact_one(tmp_path, home, monkeypatch, capsys, value):
+    monkeypatch.setenv("CVE_AGENT_DEBUG", value)
+    monkeypatch.setattr(sw, "_merge_env", _boom_with_local)
+    repo = make_repo(tmp_path)
+    with pytest.raises(sw.SetupError):
+        _run(monkeypatch, home, repo)
+    assert "setup_wizard.py:" not in capsys.readouterr().err
+
+
+def test_debug_one_emits_class_and_frames_without_sentinel(tmp_path, home, monkeypatch, capsys):
+    monkeypatch.setenv("CVE_AGENT_DEBUG", "1")
+    monkeypatch.setattr(sw, "_merge_env", _boom_with_local)
+    repo = make_repo(tmp_path)
+    with pytest.raises(sw.SetupError) as ei:
+        _run(monkeypatch, home, repo)
+    err = capsys.readouterr()
+    assert "RuntimeError" in err.err and "_boom_with_local" in err.err
+    assert "setup_wizard.py:" in err.err
+    assert SENTINEL not in err.err and SENTINEL not in err.out and "LOCAL-" not in err.err
+    assert ei.value.__context__ is None and ei.value.__cause__ is None
+    assert_clean(ei.value)
+
+
+def test_debug_trace_goes_through_redact_with_effective_env(tmp_path, home, monkeypatch, capsys):
+    monkeypatch.setenv("CVE_AGENT_DEBUG", "1")
+    monkeypatch.setattr(sw, "_merge_env", _boom_with_local)
+    monkeypatch.setattr(sw, "safe_trace", lambda exc: f"trace com {WEBHOOK} no meio")
+    repo = make_repo(tmp_path)
+    with pytest.raises(sw.SetupError):
+        _run(monkeypatch, home, repo)
+    err = capsys.readouterr().err
+    assert "trace com" in err and SENTINEL not in err
+
+
+def test_debug_traceback_format_exception_real_has_no_sentinel(tmp_path, home, monkeypatch):
+    monkeypatch.setenv("CVE_AGENT_DEBUG", "1")
+    monkeypatch.setattr(sw, "_merge_env", _boom_with_local)
+    repo = make_repo(tmp_path)
+    r = runner.invoke(app, ["setup"], input=_answers(repo))
+    assert r.exc_info is not None
+    tb = "".join(traceback.format_exception(*r.exc_info))
+    assert SENTINEL not in tb and SENTINEL not in r.output
+    assert "RuntimeError" in r.output
+
+
+def test_no_assert_statements_left_in_setup_wizard():
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(sw))
+    assert not [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]

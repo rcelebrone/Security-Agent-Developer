@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
 from cve_agent.agents.api_runner import APIAgentDriver
-from cve_agent.agents.base import AgentError, AIAgentDriver
+from cve_agent.agents.base import AIAgentDriver
 from cve_agent.agents.cli_runner import CLIAgentDriver
 from cve_agent.agents.llm_clients import make_llm_client
 from cve_agent.agents.remediation import make_test_runner
@@ -40,6 +42,18 @@ class Runtime:
         if self.server:
             self.server.stop()
         await self.http.aclose()
+
+
+def _close_http_sync(http: httpx.AsyncClient) -> None:
+    """Fecha o cliente de forma síncrona (``build_runtime`` é síncrono), mesmo com loop ativo."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(http.aclose())
+        return
+    t = threading.Thread(target=lambda: asyncio.run(http.aclose()))
+    t.start()
+    t.join()
 
 
 def build_driver(
@@ -89,13 +103,15 @@ def build_runtime(cfg: Config, db_path: Path) -> Runtime:
                 db_path, secret, ap, bound_port=server.port if server else None
             )
         orch = Orchestrator(
-            cfg, Database(db_path), build_adapters(cfg.sources, http),
+            cfg, Database(db_path, harden_parent=True), build_adapters(cfg.sources, http),
             build_notifiers(cfg.notifications.webhooks, http), driver,
             WorktreeManager(cfg.daemon.worktree_base_dir), PRCreator(), service,
             run_tests=make_test_runner(sandbox, cfg.ai_agent.pass_env),
         )  # fmt: skip
-    except (AgentError, ValueError, PermissionError):
+    except BaseException:
+        # qualquer falha (inclui SecureFsError/KeyFileError): nada fica aberto (SEC-038)
         if server:
             server.stop()
+        _close_http_sync(http)
         raise
     return Runtime(orch, http, server)

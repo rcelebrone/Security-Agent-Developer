@@ -137,3 +137,73 @@ def test_cli_approve_deny_list(tmp_path):
     assert r.invoke(app, ["deny", str(b)]).exit_code == 0
     assert r.invoke(app, ["approve", str(a)]).exit_code == 1  # já decidido
     assert db.get_approval(a)["status"] == "approved" and db.get_approval(b)["status"] == "denied"
+
+
+# --- T021: servidor fail-closed (SEC-023, SEC-020) ---------------------------------------------
+def _pending(path):
+    db = Database(path)
+    aid = db.create_approval("CVE-9", "r", "act", "rule", datetime.now(UTC) + timedelta(minutes=5))
+    db.close()
+    return aid
+
+
+def _url(srv, aid, action="approve"):
+    tok = make_token(SECRET, aid, action, int(time.time()) + 300)
+    return f"http://127.0.0.1:{srv.port}/approvals/{tok}"
+
+
+@pytest.mark.parametrize("exc_name", ["secure", "sqlite", "sqlite_on_decide"])
+def test_server_fails_closed_with_generic_500(server, monkeypatch, exc_name):
+    import os
+    import sqlite3
+    import stat
+
+    from cve_agent.approvals import server as srvmod
+    from cve_agent.securefs import SecureFsError
+
+    srv, path = server
+    aid = _pending(path)
+    home = path.parent
+    mode_before = stat.S_IMODE(os.stat(home).st_mode)
+    sentinel = "SENTINELA-INTERNA-13579"
+
+    if exc_name == "sqlite_on_decide":
+        real = srvmod.Database
+
+        class Boom(real):
+            def decide_approval(self, *a, **k):
+                raise sqlite3.OperationalError(sentinel)
+
+        monkeypatch.setattr(srvmod, "Database", Boom)
+    else:
+        err = SecureFsError(sentinel) if exc_name == "secure" else sqlite3.DatabaseError(sentinel)
+
+        def boom(*a, **k):
+            raise err
+
+        monkeypatch.setattr(srvmod, "Database", boom)
+
+    methods = (httpx.post,) if exc_name == "sqlite_on_decide" else (httpx.get, httpx.post)
+    for method in methods:
+        r = method(_url(srv, aid))
+        assert r.status_code == 500
+        assert sentinel not in r.text and "Traceback" not in r.text
+        assert "Erro interno" in r.text
+    monkeypatch.undo()
+    assert Database(path).get_approval(aid)["status"] == "pending"
+    assert stat.S_IMODE(os.stat(home).st_mode) == mode_before
+
+
+def test_server_request_path_has_no_fix_mode_or_warning(server, capsys):
+    import os
+
+    srv, path = server
+    aid = _pending(path)
+    os.chmod(path.parent, 0o755)
+    try:
+        assert httpx.get(_url(srv, aid)).status_code == 200
+        assert httpx.post(_url(srv, aid)).status_code == 200
+        assert oct(os.stat(path.parent).st_mode & 0o777) == "0o755"  # nunca corrigido aqui
+        assert "aviso" not in capsys.readouterr().err
+    finally:
+        os.chmod(path.parent, 0o700)

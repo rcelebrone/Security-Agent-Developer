@@ -35,6 +35,7 @@ from cve_agent.config import (
     home_dir,
 )
 from cve_agent.database import Database
+from cve_agent.diagnostics import debug_enabled, safe_trace
 from cve_agent.notifications.base import (
     NotificationError,
     NotificationEvent,
@@ -64,7 +65,9 @@ ENV_ALLOWLIST = frozenset(
     }
 )
 _ENV_LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
-_BAD_VALUE = re.compile(r"[\x00\r\n']")
+# C0/C1, U+2028/9, substitutos isolados e aspa simples; os separadores de `splitlines` são
+# conferidos em runtime (`_value_ok`), cobrindo qualquer versão futura do Python (SEC-024).
+_BAD_VALUE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff']")
 
 _NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 _GH_URL = re.compile(rf"^https://github\.com/({_NAME})/({_NAME})/?$")
@@ -116,28 +119,53 @@ def _parse_env(text: str) -> dict[str, str]:
     return out
 
 
+def _value_ok(v: str) -> bool:
+    return bool(v) and not _BAD_VALUE.search(v) and len(("a" + v + "b").splitlines()) == 1
+
+
+def _check_value(k: str, v: str) -> None:
+    if not _value_ok(v):
+        raise SetupError(f"valor inválido para {k} (vazio ou com aspas/quebra de linha/controle)")
+
+
 def _check_env_values(values: Mapping[str, str]) -> None:
     for k, v in values.items():
         if k not in ENV_ALLOWLIST:
             raise SetupError(f"variável não permitida no .env: {k}")
-        if not v or _BAD_VALUE.search(v):
-            raise SetupError(f"valor inválido para {k} (vazio ou com aspas/quebra de linha)")
+        _check_value(k, v)
 
 
 def _render_env(merged: Mapping[str, str]) -> bytes:
     return "".join(f"{k}='{merged[k]}'\n" for k in sorted(merged)).encode("utf-8")
 
 
+def _render_checked(merged: Mapping[str, str]) -> bytes:
+    """Renderiza e confere a ida e volta `_parse_env(render) == merged` (defesa em profundidade)."""
+    data = _render_env(merged)
+    if _parse_env(data.decode("utf-8")) != dict(merged):
+        raise SetupError("conteúdo do .env inconsistente após renderização; nada foi gravado")
+    return data
+
+
 def _merge_env(dfd: int, name: str, shown: Path, values: Mapping[str, str]) -> bytes:
-    """Lê o .env atual (UTF-8 estrito, 64 KiB; ilegível → erro, nunca sobrescreve) e mescla."""
+    """Lê o .env atual (UTF-8 estrito, 64 KiB; ilegível → erro, nunca sobrescreve) e mescla.
+
+    Valores já existentes também são validados (erro cita só a chave; arquivo intacto).
+    """
     current = securefs.secure_read(dfd, name, display=str(shown))
     merged = _parse_env(current) if current else {}
+    for k, v in merged.items():
+        _check_value(k, v)
     merged.update(values)
-    return _render_env(merged)
+    return _render_checked(merged)
 
 
 def write_env_file(values: Mapping[str, str], path: Path | None = None) -> Path:
-    """Mescla `values` no .env (dir 0700, arquivo 0600, escrita atômica por fd; ADR 001 D1/D5)."""
+    """Mescla `values` no .env (dir 0700, arquivo 0600, escrita atômica por fd; ADR 001 D1/D5).
+
+    API pública estável; sem uso em produção (o wizard grava via `commit_pair`, que reutiliza
+    o mesmo mecanismo de validação/mesclagem). Valores inválidos levantam `SetupError`.
+    """
     path = path or env_path()
     _check_env_values(values)
     target = Path(os.path.abspath(path))
@@ -250,7 +278,6 @@ def parse_repo_ref(text: str) -> RepoRef:
     raise SetupError("referência de repositório inválida (use https://github.com/org/repo)")
 
 
-_STATE_FILES = ("state.db", "state.db-wal", "state.db-shm", "state.db-journal")
 _ORIGIN = re.compile(
     rf"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
     rf"({_NAME})/({_NAME})/?$",
@@ -274,12 +301,25 @@ def _origin_slug(url: str) -> str | None:
     return f"{owner}/{repo}".lower()
 
 
-def _check_state_files(home_fd: int) -> None:
-    """`state.db` e satélites do SQLite: nunca seguir link (inclusive dangling; D8d)."""
-    for name in _STATE_FILES:
-        st = securefs.fstatat_nofollow(home_fd, name)
-        if st is not None and not stat.S_ISREG(st.st_mode):
-            raise SetupError(f"{name} no home não é um arquivo regular (link simbólico?); recusado")
+def _check_state(home_fd: int) -> None:
+    """`securefs.check_state_files` com `SecureFsError` convertido em `SetupError` (msg fixa)."""
+    failure: str | None = None
+    try:
+        securefs.check_state_files(home_fd)
+    except securefs.SecureFsError as exc:
+        failure = str(exc)
+    if failure is not None:
+        raise SetupError(failure)
+
+
+def _warn_rollback_backups(home_fd: int) -> None:
+    """Avisa sobre backups de rollback preservados (nomes validados por regex; E4)."""
+    for name in securefs.rollback_backup_names(home_fd):
+        shown = escape(securefs.quote_path(securefs.home_path() / name))
+        _say(
+            f"  [yellow]aviso:[/yellow] backup de rollback anterior preservado em {shown} "
+            "(pode conter segredos antigos, 0600); confira e remova"
+        )
 
 
 def _clone_in(home_fd: int, ref: RepoRef, run: Runner) -> Path:
@@ -342,7 +382,6 @@ def clone_repo(ref: RepoRef, run: Runner = run_cmd, *, home_fd: int | None = Non
         raise
     except securefs.SecureFsError as exc:
         failure = str(exc)
-    assert failure is not None
     raise SetupError(failure)
 
 
@@ -596,18 +635,32 @@ def run_wizard(
     secrets: dict[str, str] = {}
     dirs = _Dirs()
     failure: str | None = None
+    trace: str | None = None
     try:
         return _wizard(opts, run, sender or _send_test, secrets, dirs)
     except (KeyboardInterrupt, typer.Abort, typer.Exit):
         raise
     except securefs.SecureFsError as exc:  # inclui SetupError: mensagens fixas, sem segredo
-        failure = _redact(str(exc), _effective_env(secrets))
+        env = _effective_env(secrets)
+        failure = _redact(str(exc), env)
+        trace = _debug_trace(exc, env)
     except Exception as exc:  # 2ª camada (D7): OSError, ConfigError, sqlite3, Unicode, YAML, ...
+        env = _effective_env(secrets)
         failure = _fixed_failure(exc, securefs.home_path())
+        trace = _debug_trace(exc, env)
     finally:
         dirs.close()
     # fora dos handlers: sem __context__/__cause__ (a exceção original pode ter dados sensíveis)
+    if trace is not None:
+        print(trace, file=sys.stderr)
     raise SetupError(failure)
+
+
+def _debug_trace(exc: BaseException, env: Mapping[str, str]) -> str | None:
+    """Só classe + `arquivo:linha em função` (nunca mensagem/locals), redigido; só com DEBUG=1."""
+    if not debug_enabled():
+        return None
+    return _redact(safe_trace(exc), env)
 
 
 def _wizard(
@@ -628,7 +681,8 @@ def _wizard(
         raise SetupError("git é obrigatório. Instale e rode o setup novamente.")
 
     dirs.open(opts.config_path)  # home por fd: recusa symlink/dono alheio (D1/D2)
-    _check_state_files(dirs.home_fd)
+    _warn_rollback_backups(dirs.home_fd)
+    _check_state(dirs.home_fd)
     raw, existed = _read_base(dirs, opts.config_path)
     if existed and not _confirm(
         f"\nJá existe config em {escape(securefs.sanitize_path(opts.config_path))}. "
@@ -691,7 +745,8 @@ def _wizard(
         _say(f"  clonando {ref.slug} ...")
         path = clone_repo(ref, run, home_fd=dirs.home_fd)
     else:
-        assert ref.path is not None
+        if ref.path is None:
+            raise SetupError("caminho local do repositório ausente")
         path = ref.path
     name = opts.name or _ask(
         "Nome do repositório", re.sub(r"[^A-Za-z0-9_.-]", "-", path.name), opts
@@ -777,31 +832,45 @@ def _wizard(
     cfg_bytes = yaml.safe_dump(raw, sort_keys=False, allow_unicode=True).encode("utf-8")
     home_fd = dirs.home_fd
 
-    def prepare_db() -> None:
-        _check_state_files(home_fd)
-        Database(default_db_path()).close()
+    created: tuple[int, int] | None = None
 
-    if secrets:
-        _check_env_values(secrets)
-        env_bytes = _merge_env(home_fd, ".env", env_path(), secrets)
-        securefs.commit_pair(
-            home_fd,
-            ".env",
-            env_bytes,
-            dirs.cfg_fd,
-            opts.config_path.name,
-            cfg_bytes,
-            before_commit=prepare_db,
-        )
-        del env_bytes
-        _say(
-            f"  segredos em {escape(securefs.sanitize_path(env_path()))} "
-            f"(permissão 0600): {', '.join(sorted(secrets))}"
-        )
-    else:
-        securefs.remove_orphans(dirs.cfg_fd)
-        prepare_db()
-        securefs.write_atomic(dirs.cfg_fd, opts.config_path.name, cfg_bytes)
+    def prepare_db() -> None:
+        nonlocal created
+        _check_state(home_fd)
+        mine, ident = securefs.precreate_state_file(home_fd, "state.db")
+        if mine:
+            created = ident  # só o que esta execução criou pode ser desfeito (SEC-028)
+        Database(default_db_path(), harden_parent=True).close()
+
+    try:
+        if secrets:
+            _check_env_values(secrets)
+            env_bytes = _merge_env(home_fd, ".env", env_path(), secrets)
+            securefs.commit_pair(
+                home_fd,
+                ".env",
+                env_bytes,
+                dirs.cfg_fd,
+                opts.config_path.name,
+                cfg_bytes,
+                before_commit=prepare_db,
+            )
+            del env_bytes
+            _say(
+                f"  segredos em {escape(securefs.sanitize_path(env_path()))} "
+                f"(permissão 0600): {', '.join(sorted(secrets))}"
+            )
+        else:
+            securefs.remove_orphans(dirs.cfg_fd)
+            prepare_db()
+            securefs.write_atomic(dirs.cfg_fd, opts.config_path.name, cfg_bytes)
+    except BaseException:
+        if created is not None:
+            try:
+                securefs.remove_if_same(home_fd, "state.db", created)
+            except securefs.SecureFsError:
+                pass  # limpeza é best-effort: a falha original é a que importa
+        raise
     _say(f"  config em {escape(securefs.sanitize_path(opts.config_path))}")
 
     _say("\n[bold green]Pronto![/bold green] Próximos passos:")

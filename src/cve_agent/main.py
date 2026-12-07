@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -10,8 +14,10 @@ import typer
 import yaml
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
+from cve_agent import securefs
 from cve_agent.agents.base import AgentError
 from cve_agent.config import (
     ConfigError,
@@ -50,22 +56,61 @@ def _main() -> None:
 
 
 def _fail(msg: str) -> typer.Exit:
-    err.print(f"[red]erro:[/red] {msg}")
+    err.print(f"[red]erro:[/red] {escape(msg)}")
     return typer.Exit(code=1)
+
+
+@contextmanager
+def _secure_errors() -> Iterator[None]:
+    """``SecureFsError`` (mensagem fixa, sem dados) vira erro limpo, exit 1, sem traceback."""
+    failure: str | None = None
+    try:
+        yield
+    except securefs.SecureFsError as exc:
+        failure = str(exc)
+    if failure is not None:
+        raise _fail(failure)
+
+
+_SYMLINK_MSG = "{} é um link simbólico; use o caminho real (o config.yaml não é seguido/recriado)"
+
+
+def _refuse_non_regular(dfd: int, name: str, shown: Path) -> bool:
+    """``True`` se ``name`` existe (regular). Symlink/não-regular => erro limpo [A16]."""
+    st = securefs.fstatat_nofollow(dfd, name)
+    if st is None:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        raise _fail(_SYMLINK_MSG.format(securefs.sanitize_path(shown)))
+    if not stat.S_ISREG(st.st_mode):
+        raise _fail(f"{securefs.sanitize_path(shown)} não é um arquivo regular")
+    return True
 
 
 @app.command()
 def init(config: ConfigOpt = None, force: bool = False) -> None:
     """Cria ~/.cve-agent, o config.yaml inicial e o banco de estado."""
-    path = config or default_config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and not force:
-        console.print(f"config já existe: {path} (use --force para sobrescrever)")
-    else:
-        path.write_text(_EXAMPLE.read_text() if _EXAMPLE.exists() else _FALLBACK_CONFIG)
-        console.print(f"config criado: {path}")
-    Database(default_db_path()).close()
-    console.print(f"estado: {default_db_path()}")
+    try:
+        with _secure_errors():
+            path = Path(config or default_config_path()).absolute()
+            dfd = securefs.open_dir_plain(path.parent, create=True)
+            try:
+                exists = _refuse_non_regular(dfd, path.name, path)
+                if exists and not force:
+                    console.print(
+                        f"config já existe: {escape(str(path))} (use --force para sobrescrever)"
+                    )
+                else:
+                    text = _EXAMPLE.read_text() if _EXAMPLE.exists() else _FALLBACK_CONFIG
+                    securefs.write_atomic(dfd, path.name, text.encode())
+                    console.print(f"config criado: {escape(str(path))}")
+            finally:
+                os.close(dfd)
+            with _secure_errors():
+                Database(default_db_path(), harden_parent=True).close()
+            console.print(f"estado: {escape(str(default_db_path()))}")
+    except ConfigError as exc:
+        raise _fail(str(exc)) from None
 
 
 @app.command("add-repo")
@@ -78,7 +123,10 @@ def add_repo(
     config: ConfigOpt = None,
 ) -> None:
     """Cadastra um repositório alvo no config.yaml."""
-    cfg_path = config or default_config_path()
+    try:
+        cfg_path = Path(config or default_config_path()).absolute()
+    except ConfigError as exc:
+        raise _fail(str(exc)) from None
     resolved = path.expanduser().resolve()
     if not (resolved / ".git").exists():
         raise _fail(f"{resolved} não é um repositório git")
@@ -90,7 +138,13 @@ def add_repo(
             test_command=test_command,
             policy=policy,
         )
-        raw = load_raw(cfg_path)
+        with _secure_errors():
+            dfd = securefs.open_dir_plain(cfg_path.parent)
+            try:
+                _refuse_non_regular(dfd, cfg_path.name, cfg_path)
+            finally:
+                os.close(dfd)
+            raw = load_raw(cfg_path)
     except (ValidationError, ConfigError) as exc:
         raise _fail(str(exc)) from exc
     repos = raw.setdefault("repositories", []) or []
@@ -98,8 +152,14 @@ def add_repo(
         raise _fail(f"já existe repositório com o nome '{name}'")
     repos.append(repo.model_dump(exclude_none=True))
     raw["repositories"] = repos
-    cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True))
-    console.print(f"repositório '{name}' adicionado")
+    data = yaml.safe_dump(raw, sort_keys=False, allow_unicode=True).encode()
+    with _secure_errors():
+        dfd = securefs.open_dir_plain(cfg_path.parent)
+        try:
+            securefs.write_atomic(dfd, cfg_path.name, data)
+        finally:
+            os.close(dfd)
+    console.print(f"repositório '{escape(name)}' adicionado")
 
 
 @app.command()
@@ -142,10 +202,11 @@ def setup(
 def status(config: ConfigOpt = None) -> None:
     """Mostra repositórios, fontes e o estado das CVEs processadas."""
     try:
-        cfg = load_config(config)
+        with _secure_errors():
+            cfg = load_config(config)
+            db = Database(default_db_path(), harden_parent=True)
     except ConfigError as exc:
-        raise _fail(str(exc)) from exc
-    db = Database(default_db_path())
+        raise _fail(str(exc)) from None
     try:
         console.print(
             f"repositórios: {len(cfg.repositories)} · fontes ativas: "
@@ -171,6 +232,8 @@ def _run(config: Path | None, forever: bool) -> None:
         cfg = load_config(config)
         setup_logging(cfg)
         rt = build_runtime(cfg, default_db_path())
+    except securefs.SecureFsError as exc:
+        raise _fail(str(exc)) from None
     except (ConfigError, AgentError, SandboxError, PermissionError, ValueError) as exc:
         raise _fail(str(exc)) from exc
 
@@ -203,7 +266,8 @@ def start(config: ConfigOpt = None) -> None:
 
 
 def _decide(approval_id: int, approve: bool) -> None:
-    db = Database(default_db_path())
+    with _secure_errors():
+        db = Database(default_db_path(), harden_parent=True)
     try:
         ok = db.decide_approval(approval_id, approve, via="cli")
     finally:
@@ -230,7 +294,8 @@ def approvals(
     all_: Annotated[bool, typer.Option("--all", help="Inclui decididos")] = False,
 ) -> None:
     """Lista pedidos de aprovação (pendentes por padrão)."""
-    db = Database(default_db_path())
+    with _secure_errors():
+        db = Database(default_db_path(), harden_parent=True)
     try:
         rows = db.list_approvals(None if all_ else "pending")
     finally:

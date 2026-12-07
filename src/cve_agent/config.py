@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 import yaml
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from cve_agent import securefs
 from cve_agent.models import RepoConfig
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -20,7 +21,10 @@ class ConfigError(Exception):
 
 
 def home_dir() -> Path:
-    return Path(os.environ.get("CVE_AGENT_HOME", Path.home() / ".cve-agent"))
+    try:
+        return securefs.home_path()
+    except securefs.SecureFsError as exc:
+        raise ConfigError(str(exc)) from None
 
 
 def default_config_path() -> Path:
@@ -163,15 +167,45 @@ def expand_env(value: Any, env: dict[str, str] | None = None) -> Any:
     return value
 
 
+_CONFIG_MAX_BYTES = 1024 * 1024
+
+
 def load_raw(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        raise ConfigError(f"config não encontrado: {path} (rode `cve-agent init`)")
+    p = os.path.abspath(os.fspath(path))
+    shown = securefs.sanitize_path(p)
+    missing = ConfigError(f"config não encontrado: {shown} (rode `cve-agent init`)")
     try:
-        data = yaml.safe_load(path.read_text()) or {}
+        dfd = securefs.open_dir_plain(os.path.dirname(p))
+    except FileNotFoundError:
+        raise missing from None
+    except securefs.SecureFsError as exc:
+        raise ConfigError(str(exc)) from None
+    try:
+        text = securefs.secure_read(
+            dfd,
+            os.path.basename(p),
+            max_bytes=_CONFIG_MAX_BYTES,
+            require_owner=False,
+            display=p,
+        )
+    except securefs.SecureFsError as exc:
+        if "link simbólico" in str(exc):
+            raise ConfigError(
+                f"{shown} é um link simbólico; recusado (use o caminho real do arquivo)"
+            ) from None
+        raise ConfigError(str(exc)) from None
+    finally:
+        os.close(dfd)
+    if text is None:
+        raise missing
+    try:
+        data = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
-        raise ConfigError(f"YAML inválido em {path}: {exc}") from exc
+        mark = getattr(exc, "problem_mark", None)
+        where = f" (linha {mark.line + 1}, coluna {mark.column + 1})" if mark else ""
+        raise ConfigError(f"YAML inválido em {shown}{where}") from None
     if not isinstance(data, dict):
-        raise ConfigError(f"{path}: o topo do arquivo deve ser um mapeamento")
+        raise ConfigError(f"{shown}: o topo do arquivo deve ser um mapeamento")
     return data
 
 

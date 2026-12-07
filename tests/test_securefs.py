@@ -613,3 +613,404 @@ def test_commit_pair_removes_old_orphans(pair):
     os.utime(o, (past, past))
     securefs.commit_pair(hfd, ".env", b"E=1\n", cfd, "cfg", b"c")
     assert not o.exists()
+
+
+# ------------------------------------------------- T001 home_path (SEC-037)
+
+
+@pytest.fixture
+def _no_home_env(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "userhome"))
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "\t", " \t "])
+def test_home_path_blank_uses_default(monkeypatch, _no_home_env, tmp_path, raw):
+    monkeypatch.setenv("CVE_AGENT_HOME", raw)
+    assert securefs.home_path() == tmp_path / "userhome" / ".cve-agent"
+
+
+def test_home_path_unset_uses_default(monkeypatch, _no_home_env, tmp_path):
+    monkeypatch.delenv("CVE_AGENT_HOME", raising=False)
+    assert securefs.home_path() == tmp_path / "userhome" / ".cve-agent"
+
+
+def test_home_path_value_used_unchanged(monkeypatch, tmp_path):
+    monkeypatch.setenv("CVE_AGENT_HOME", str(tmp_path / "x"))
+    assert securefs.home_path() == tmp_path / "x"
+    monkeypatch.setenv("CVE_AGENT_HOME", " /tmp/x ")  # .strip só decide "vazio"
+    assert securefs.home_path() == Path(os.path.abspath(" /tmp/x "))
+
+
+def test_home_path_relative_becomes_absolute(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CVE_AGENT_HOME", "rel/h")
+    assert securefs.home_path() == tmp_path / "rel" / "h"
+
+
+def test_home_path_blank_never_cwd(monkeypatch, _no_home_env, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CVE_AGENT_HOME", "")
+    assert securefs.home_path() != tmp_path
+
+
+def test_home_path_home_undefined_fixed_error(monkeypatch):
+    monkeypatch.delenv("CVE_AGENT_HOME", raising=False)
+
+    def boom(cls):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(Path, "home", classmethod(boom))
+    with pytest.raises(SecureFsError) as ei:
+        securefs.home_path()
+    assert SECRET not in str(ei.value) and "HOME" in str(ei.value)
+    assert ei.value.__cause__ is None and ei.value.__suppress_context__
+
+
+# ------------------------- T002 open_dir_plain(require_owner) / check_state_files
+
+
+def test_open_dir_plain_require_owner_foreign_refused(tmp_path, monkeypatch):
+    d = tmp_path / "ext"
+    d.mkdir()
+    monkeypatch.setattr(os, "getuid", lambda: os.stat(d).st_uid + 1)
+    with pytest.raises(SecureFsError):
+        securefs.open_dir_plain(d, require_owner=True)
+    os.close(securefs.open_dir_plain(d))  # padrão False: não exige dono
+
+
+def test_open_dir_plain_require_owner_ok_and_no_chmod(tmp_path):
+    d = tmp_path / "ext"
+    d.mkdir()
+    os.chmod(d, 0o755)
+    os.close(securefs.open_dir_plain(d, require_owner=True))
+    assert _mode(d) == 0o755
+
+
+def test_open_dir_plain_require_owner_create_ancestors(tmp_path, umask000):
+    fd = securefs.open_dir_plain(tmp_path / "n" / "d", create=True, require_owner=True)
+    os.close(fd)
+    assert _mode(tmp_path / "n" / "d") == 0o700
+
+
+def test_state_files_constant():
+    assert securefs.STATE_FILES == ("state.db", "state.db-wal", "state.db-shm", "state.db-journal")
+
+
+def test_check_state_files_ok_and_absent(tmp_path, dfd):
+    securefs.check_state_files(dfd)
+    (tmp_path / "state.db").write_bytes(b"x")
+    (tmp_path / "state.db-wal").write_bytes(b"x")
+    securefs.check_state_files(dfd)
+
+
+@pytest.mark.parametrize("name", securefs.STATE_FILES)
+def test_check_state_files_symlink_refused(tmp_path, dfd, name):
+    (tmp_path / "alvo").write_text("x")
+    (tmp_path / name).symlink_to(tmp_path / "alvo")
+    with pytest.raises(SecureFsError):
+        securefs.check_state_files(dfd)
+    assert (tmp_path / "alvo").read_text() == "x"
+
+
+@pytest.mark.parametrize("name", securefs.STATE_FILES)
+def test_check_state_files_dangling_refused(tmp_path, dfd, name):
+    (tmp_path / name).symlink_to(tmp_path / "nao-existe")
+    with pytest.raises(SecureFsError):
+        securefs.check_state_files(dfd)
+    assert not (tmp_path / "nao-existe").exists()
+
+
+def test_check_state_files_fifo_does_not_hang(tmp_path, dfd):
+    os.mkfifo(tmp_path / "state.db")
+    t0 = time.monotonic()
+    with pytest.raises(SecureFsError):
+        securefs.check_state_files(dfd)
+    assert time.monotonic() - t0 < 5
+
+
+def test_check_state_files_directory_refused(tmp_path, dfd):
+    (tmp_path / "state.db-shm").mkdir()
+    with pytest.raises(SecureFsError):
+        securefs.check_state_files(dfd)
+
+
+def test_check_state_files_foreign_owner_refused(tmp_path, dfd, monkeypatch):
+    (tmp_path / "state.db").write_bytes(b"x")
+    monkeypatch.setattr(os, "getuid", lambda: os.stat(tmp_path / "state.db").st_uid + 1)
+    with pytest.raises(SecureFsError) as ei:
+        securefs.check_state_files(dfd)
+    assert "state.db" in str(ei.value)
+
+
+# ------------------- T006 precreate_state_file / remove_if_same (SEC-021/029)
+
+
+def test_precreate_creates_0600_under_umask000(tmp_path, dfd, umask000):
+    created, ident = securefs.precreate_state_file(dfd, "state.db")
+    st = os.stat(tmp_path / "state.db")
+    assert created is True and ident == (st.st_dev, st.st_ino)
+    assert _mode(tmp_path / "state.db") == 0o600
+
+
+def test_precreate_preexisting_marked_and_tightened(tmp_path, dfd):
+    p = tmp_path / "state.db"
+    p.write_bytes(b"dados")
+    os.chmod(p, 0o644)
+    created, ident = securefs.precreate_state_file(dfd, "state.db")
+    assert created is False and ident == (os.stat(p).st_dev, os.stat(p).st_ino)
+    assert p.read_bytes() == b"dados" and _mode(p) == 0o600
+
+
+def test_precreate_symlink_refused_target_untouched(tmp_path, dfd):
+    (tmp_path / "alvo").write_bytes(b"keep")
+    os.chmod(tmp_path / "alvo", 0o644)
+    (tmp_path / "state.db").symlink_to(tmp_path / "alvo")
+    with pytest.raises(SecureFsError):
+        securefs.precreate_state_file(dfd, "state.db")
+    assert (tmp_path / "alvo").read_bytes() == b"keep" and _mode(tmp_path / "alvo") == 0o644
+
+
+def test_precreate_dangling_symlink_refused_target_not_created(tmp_path, dfd):
+    (tmp_path / "state.db").symlink_to(tmp_path / "nao-existe")
+    with pytest.raises(SecureFsError):
+        securefs.precreate_state_file(dfd, "state.db")
+    assert not (tmp_path / "nao-existe").exists()
+
+
+def test_precreate_fifo_refused_without_hanging(tmp_path, dfd):
+    os.mkfifo(tmp_path / "state.db")
+    t0 = time.monotonic()
+    with pytest.raises(SecureFsError):
+        securefs.precreate_state_file(dfd, "state.db")
+    assert time.monotonic() - t0 < 5
+
+
+def test_precreate_foreign_owner_refused(tmp_path, dfd, monkeypatch):
+    (tmp_path / "state.db").write_bytes(b"x")
+    monkeypatch.setattr(os, "getuid", lambda: os.stat(tmp_path / "state.db").st_uid + 1)
+    with pytest.raises(SecureFsError):
+        securefs.precreate_state_file(dfd, "state.db")
+
+
+def test_precreate_concurrent_eexist_is_not_created_by_me(tmp_path, dfd, monkeypatch):
+    real_open = os.open
+    state = {"n": 0}
+
+    def racing(path, flags, *a, **k):
+        if path == "state.db" and flags & os.O_CREAT and state["n"] == 0:
+            state["n"] = 1
+            fd = real_open(path, flags, *a, **k)  # o concorrente criou primeiro
+            os.close(fd)
+        return real_open(path, flags, *a, **k)
+
+    monkeypatch.setattr(os, "open", racing)
+    created, _ident = securefs.precreate_state_file(dfd, "state.db")
+    assert created is False
+
+
+def test_remove_if_same_removes_main_and_satellites(tmp_path, dfd):
+    _created, ident = securefs.precreate_state_file(dfd, "state.db")
+    (tmp_path / "state.db-wal").write_bytes(b"w")
+    (tmp_path / "state.db-shm").write_bytes(b"s")
+    (tmp_path / "alvo").write_bytes(b"keep")
+    (tmp_path / "state.db-journal").symlink_to(tmp_path / "alvo")
+    assert securefs.remove_if_same(dfd, "state.db", ident) is True
+    assert sorted(os.listdir(tmp_path)) == ["alvo"]
+    assert (tmp_path / "alvo").read_bytes() == b"keep"
+
+
+def test_remove_if_same_swapped_inode_survives(tmp_path, dfd):
+    _created, ident = securefs.precreate_state_file(dfd, "state.db")
+    os.unlink(tmp_path / "state.db")
+    (tmp_path / "state.db").write_bytes(b"outro")
+    (tmp_path / "state.db-wal").write_bytes(b"w")
+    assert securefs.remove_if_same(dfd, "state.db", ident) is False
+    assert (tmp_path / "state.db").read_bytes() == b"outro"
+    assert (tmp_path / "state.db-wal").exists()  # satélites só com o principal removido
+
+
+def test_remove_if_same_missing_is_false(tmp_path, dfd):
+    assert securefs.remove_if_same(dfd, "state.db", (1, 2)) is False
+
+
+def test_remove_if_same_symlink_main_not_followed(tmp_path, dfd):
+    (tmp_path / "alvo").write_bytes(b"keep")
+    st = os.stat(tmp_path / "alvo")
+    (tmp_path / "state.db").symlink_to(tmp_path / "alvo")
+    assert securefs.remove_if_same(dfd, "state.db", (st.st_dev, st.st_ino)) is False
+    assert (tmp_path / "alvo").read_bytes() == b"keep"
+
+
+def test_remove_if_same_non_state_name_has_no_satellites(tmp_path, dfd):
+    (tmp_path / ".env").write_bytes(b"x")
+    (tmp_path / ".env-wal").write_bytes(b"y")
+    st = os.stat(tmp_path / ".env")
+    assert securefs.remove_if_same(dfd, ".env", (st.st_dev, st.st_ino)) is True
+    assert os.listdir(tmp_path) == [".env-wal"]
+
+
+# ------------------------------ T008 copy_regular_file (SEC-030, D20)
+
+
+@pytest.fixture
+def cdst(tmp_path):
+    d = tmp_path / "dst"
+    d.mkdir()
+    fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+    yield d, fd
+    os.close(fd)
+
+
+def test_copy_regular_ok_0600_under_umask000(tmp_path, cdst, umask000):
+    d, fd = cdst
+    src = tmp_path / "src.json"
+    src.write_bytes(b'{"k": 1}')
+    os.chmod(src, 0o644)
+    securefs.copy_regular_file(src, fd, "out.json", 1024)
+    assert (d / "out.json").read_bytes() == b'{"k": 1}' and _mode(d / "out.json") == 0o600
+
+
+def test_copy_regular_symlink_final_refused_target_not_read(tmp_path, cdst, monkeypatch):
+    d, fd = cdst
+    alvo = tmp_path / "alvo.json"
+    alvo.write_bytes(b"SEGREDO")
+    (tmp_path / "src.json").symlink_to(alvo)
+    with pytest.raises(SecureFsError) as ei:
+        securefs.copy_regular_file(tmp_path / "src.json", fd, "out.json", 1024)
+    assert "SEGREDO" not in str(ei.value) and os.listdir(d) == []
+
+
+def test_copy_regular_fifo_refused_without_hanging(tmp_path, cdst):
+    d, fd = cdst
+    os.mkfifo(tmp_path / "src.json")
+    t0 = time.monotonic()
+    with pytest.raises(SecureFsError):
+        securefs.copy_regular_file(tmp_path / "src.json", fd, "out.json", 1024)
+    assert time.monotonic() - t0 < 5 and os.listdir(d) == []
+
+
+def test_copy_regular_directory_refused(tmp_path, cdst):
+    d, fd = cdst
+    (tmp_path / "src.json").mkdir()
+    with pytest.raises(SecureFsError):
+        securefs.copy_regular_file(tmp_path / "src.json", fd, "out.json", 1024)
+    assert os.listdir(d) == []
+
+
+def test_copy_regular_foreign_owner_refused(tmp_path, cdst, monkeypatch):
+    d, fd = cdst
+    src = tmp_path / "src.json"
+    src.write_bytes(b"x")
+    monkeypatch.setattr(os, "getuid", lambda: os.stat(src).st_uid + 1)
+    with pytest.raises(SecureFsError):
+        securefs.copy_regular_file(src, fd, "out.json", 1024)
+    assert os.listdir(d) == []
+
+
+@pytest.mark.parametrize("size,ok", [(100, True), (101, False)])
+def test_copy_regular_size_limit(tmp_path, cdst, size, ok):
+    d, fd = cdst
+    src = tmp_path / "src.json"
+    src.write_bytes(b"a" * size)
+    if ok:
+        securefs.copy_regular_file(src, fd, "out.json", 100)
+        assert (d / "out.json").stat().st_size == 100
+    else:
+        with pytest.raises(SecureFsError):
+            securefs.copy_regular_file(src, fd, "out.json", 100)
+        assert os.listdir(d) == []
+
+
+def test_copy_regular_size_grows_after_fstat(tmp_path, cdst, monkeypatch):
+    d, fd = cdst
+    src = tmp_path / "src.json"
+    src.write_bytes(b"a" * 10)
+    real_fstat = os.fstat
+
+    def lying(f):
+        st = real_fstat(f)
+        return os.stat_result(
+            (st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid, st.st_gid, 1, 0, 0, 0)
+        )
+
+    monkeypatch.setattr(os, "fstat", lying)
+    with pytest.raises(SecureFsError):
+        securefs.copy_regular_file(src, fd, "out.json", 5)
+    assert os.listdir(d) == []
+
+
+def test_copy_regular_symlinked_parent_followed(tmp_path, cdst):
+    d, fd = cdst
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "src.json").write_bytes(b"dot")
+    (tmp_path / "dotfiles").symlink_to(real)
+    securefs.copy_regular_file(tmp_path / "dotfiles" / "src.json", fd, "out.json", 1024)
+    assert (d / "out.json").read_bytes() == b"dot"
+
+
+def test_copy_regular_missing_source(tmp_path, cdst):
+    d, fd = cdst
+    with pytest.raises(FileNotFoundError):
+        securefs.copy_regular_file(tmp_path / "nada.json", fd, "out.json", 1024)
+    assert os.listdir(d) == []
+
+
+def test_copy_regular_dst_exists_not_overwritten_or_followed(tmp_path, cdst):
+    d, fd = cdst
+    src = tmp_path / "src.json"
+    src.write_bytes(b"novo")
+    (d / "alvo").write_bytes(b"keep")
+    (d / "out.json").symlink_to(d / "alvo")
+    with pytest.raises(SecureFsError):
+        securefs.copy_regular_file(src, fd, "out.json", 1024)
+    assert (d / "alvo").read_bytes() == b"keep"
+    (d / "out.json").unlink()
+    (d / "out.json").write_bytes(b"velho")
+    with pytest.raises(SecureFsError):
+        securefs.copy_regular_file(src, fd, "out.json", 1024)
+    assert (d / "out.json").read_bytes() == b"velho"
+
+
+def test_copy_regular_partial_removed_on_write_failure(tmp_path, cdst, monkeypatch):
+    d, fd = cdst
+    src = tmp_path / "src.json"
+    src.write_bytes(b"abc")
+
+    def boom(f, data):
+        raise OSError(errno.ENOSPC, SECRET)
+
+    monkeypatch.setattr(os, "write", boom)
+    with pytest.raises(SecureFsError) as ei:
+        securefs.copy_regular_file(src, fd, "out.json", 1024)
+    assert SECRET not in str(ei.value) and os.listdir(d) == []
+    assert ei.value.__cause__ is None and ei.value.__suppress_context__
+
+
+def test_copy_regular_keyboardinterrupt_removes_partial(tmp_path, cdst, monkeypatch):
+    d, fd = cdst
+    src = tmp_path / "src.json"
+    src.write_bytes(b"abc")
+
+    def ki(f):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "fsync", ki)
+    with pytest.raises(KeyboardInterrupt):
+        securefs.copy_regular_file(src, fd, "out.json", 1024)
+    assert os.listdir(d) == []
+
+
+def test_copy_regular_rejects_bad_dst_name(tmp_path, cdst):
+    d, fd = cdst
+    (tmp_path / "src.json").write_bytes(b"x")
+    with pytest.raises(SecureFsError):
+        securefs.copy_regular_file(tmp_path / "src.json", fd, "a/b", 1024)
+
+
+def test_copy_regular_message_has_no_content(tmp_path, cdst):
+    d, fd = cdst
+    (tmp_path / "src.json").mkdir()
+    with pytest.raises(SecureFsError) as ei:
+        securefs.copy_regular_file(tmp_path / "src.json", fd, "out.json", 1024)
+    assert "src.json" in str(ei.value)

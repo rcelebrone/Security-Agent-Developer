@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-import contextlib
+import errno
 import json
+import os
 import sqlite3
+import stat
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from cve_agent import securefs
 from cve_agent.models import CVEStatus, NormalizedCVE, Severity
 
 SCHEMA_VERSION = 3
@@ -61,18 +64,84 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+_SATELLITE_SUFFIXES = ("-wal", "-shm", "-journal")
+
+
+def _names(name: str) -> list[str]:
+    return [name, *(name + suffix for suffix in _SATELLITE_SUFFIXES)]
+
+
+def _check_files(dfd: int, name: str) -> None:
+    """Principal e satélites: regulares e do uid, sem seguir link (inclusive dangling)."""
+    for n in _names(name):
+        st = securefs.fstatat_nofollow(dfd, n)
+        if st is None:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            raise securefs.SecureFsError(f"{n} não é um arquivo regular; recusado")
+        if st.st_uid != os.getuid():
+            raise securefs.SecureFsError(f"{n} pertence a outro usuário; recusado")
+
+
+def _harden_satellites(dfd: int, name: str) -> None:
+    """``fchmod 0600`` por fd nos satélites regulares existentes (sem seguir link)."""
+    for n in _names(name)[1:]:
+        try:
+            fd = os.open(n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise securefs.SecureFsError(f"{n} é um link simbólico; recusado") from None
+            raise securefs.SecureFsError(f"não foi possível preparar {n}") from None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+                raise securefs.SecureFsError(f"{n} inválido; recusado")
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+
+
 class Database:
-    def __init__(self, path: Path | str) -> None:
-        if str(path) != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            with contextlib.suppress(OSError):  # estado só do usuário (SEC-012)
-                Path(path).parent.chmod(0o700)
-        self._conn = sqlite3.connect(str(path), timeout=10)
-        if str(path) != ":memory:":
-            with contextlib.suppress(OSError):
-                Path(path).chmod(0o600)
+    def __init__(self, path: Path | str, *, harden_parent: bool = False) -> None:
+        if str(path) == ":memory:":
+            self._conn = sqlite3.connect(":memory:", timeout=10)
+        else:
+            self._conn = self._open_file(os.path.abspath(os.fspath(path)), harden_parent)
         self._conn.row_factory = sqlite3.Row
-        self._migrate()
+        try:
+            self._migrate()
+        except BaseException:
+            self._conn.close()
+            raise
+
+    @staticmethod
+    def _open_file(abspath: str, harden_parent: bool) -> sqlite3.Connection:
+        """Protocolo D16: valida por fd, pré-cria, conecta por caminho e reconfere o inode."""
+        parent, name = os.path.split(abspath)
+        if harden_parent and parent == str(securefs.home_path()):
+            dfd = securefs.open_home(parent, create=True, fix_mode=True, warn_once_key="db-home")
+        else:
+            dfd = securefs.open_dir_plain(parent, create=True, require_owner=True)
+        conn: sqlite3.Connection | None = None
+        try:
+            _check_files(dfd, name)
+            _, ident = securefs.precreate_state_file(dfd, name)
+            _harden_satellites(dfd, name)
+            conn = sqlite3.connect(abspath, timeout=10)
+            st = securefs.fstatat_nofollow(dfd, name)
+            if st is None or (st.st_dev, st.st_ino) != ident:
+                raise securefs.SecureFsError(
+                    "state.db foi substituído durante a abertura; recusado"
+                )
+            return conn
+        except BaseException:
+            if conn is not None:
+                conn.close()
+            raise
+        finally:
+            os.close(dfd)
 
     def _migrate(self) -> None:
         current = self._conn.execute("PRAGMA user_version").fetchone()[0]

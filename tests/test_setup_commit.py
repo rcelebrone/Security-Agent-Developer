@@ -2,12 +2,15 @@
 
 import errno
 import os
+import re as _re
 import stat
 import subprocess
+import time as _time
 
 import pytest
 from typer.testing import CliRunner
 
+from cve_agent import securefs as _sfs
 from cve_agent import setup_wizard as sw
 from cve_agent.main import app
 from cve_agent.proc import ProcResult
@@ -574,3 +577,159 @@ def test_secure_read_forbid_mode_bits(tmp_path):
         assert securefs.secure_read(dfd, "f") == "x"
     finally:
         os.close(dfd)
+
+
+# ───────────── T003/T004: backup de rollback (BAK_PREFIX, 0600, nome citado) ─────────────
+
+_BAK_RE = _re.compile(r"^\.cve-agent-rollback-[0-9a-f]{16}$")
+
+
+def _fd_pair(tmp_path):
+    h = tmp_path / "bh"
+    c = tmp_path / "bc"
+    h.mkdir()
+    c.mkdir()
+    return h, c, os.open(h, os.O_RDONLY | os.O_DIRECTORY), os.open(c, os.O_RDONLY | os.O_DIRECTORY)
+
+
+@pytest.fixture
+def fdp(tmp_path):
+    h, c, hfd, cfd = _fd_pair(tmp_path)
+    yield h, c, hfd, cfd
+    os.close(hfd)
+    os.close(cfd)
+
+
+def _fail_nth_replace(monkeypatch, n_fail, exc, fail_rollback=False):
+    real = os.replace
+    n = {"c": 0}
+
+    def rp(src, dst, *a, **k):
+        n["c"] += 1
+        if n["c"] == n_fail:
+            raise exc
+        if fail_rollback and n["c"] == n_fail + 1:
+            raise OSError(errno.EIO, "x")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", rp)
+
+
+def test_bak_prefix_differs_from_tmp_prefix():
+    assert _sfs.BAK_PREFIX == ".cve-agent-rollback-"
+    assert not _sfs.BAK_PREFIX.startswith(_sfs.TMP_PREFIX)
+
+
+def test_create_tmp_accepts_prefix(fdp):
+    h, _c, hfd, _cfd = fdp
+    name = _sfs.create_tmp(hfd, b"abc", prefix=_sfs.BAK_PREFIX)
+    assert _BAK_RE.match(name)
+    assert stat.S_IMODE((h / name).stat().st_mode) == 0o600
+
+
+def test_orphan_cleanup_never_removes_rollback_backup(fdp):
+    h, _c, hfd, _cfd = fdp
+    bak = h / ".cve-agent-rollback-0123456789abcdef"
+    bak.write_bytes(b"OLD=1\n")
+    past = _time.time() - 7200
+    os.utime(bak, (past, past))
+    _sfs.remove_orphans(hfd)
+    assert bak.read_bytes() == b"OLD=1\n"
+
+
+def test_divergent_state_backup_survives_orphan_cleanup(fdp, monkeypatch):
+    h, c, hfd, cfd = fdp
+    (h / ".env").write_bytes(b"OLD=1\n")
+    _fail_nth_replace(monkeypatch, 2, OSError(errno.EIO, "x"), fail_rollback=True)
+    with pytest.raises(_sfs.SecureFsError):
+        _sfs.commit_pair(hfd, ".env", b"N=1\n", cfd, "cfg", b"c")
+    baks = [n for n in os.listdir(h) if n.startswith(_sfs.BAK_PREFIX)]
+    assert len(baks) == 1
+    past = _time.time() - 7200
+    os.utime(h / baks[0], (past, past))
+    _sfs.remove_orphans(hfd)
+    assert (h / baks[0]).read_bytes() == b"OLD=1\n"
+
+
+@pytest.mark.parametrize("err", [errno.EPERM, errno.EXDEV])
+def test_rollback_prefix_in_link_fallback_copy(fdp, monkeypatch, err):
+    h, c, hfd, cfd = fdp
+    (h / ".env").write_bytes(b"OLD=1\n")
+
+    def nolink(*a, **k):
+        raise OSError(err, "x")
+
+    monkeypatch.setattr(os, "link", nolink)
+    _fail_nth_replace(monkeypatch, 2, OSError(errno.EIO, "x"), fail_rollback=True)
+    with pytest.raises(_sfs.SecureFsError):
+        _sfs.commit_pair(hfd, ".env", b"N=1\n", cfd, "cfg", b"c")
+    names = os.listdir(h)
+    assert [n for n in names if n.startswith(_sfs.BAK_PREFIX)]
+    assert not [n for n in names if n.startswith(_sfs.TMP_PREFIX)]
+
+
+def test_rollback_prefix_in_link_path(fdp, monkeypatch):
+    h, c, hfd, cfd = fdp
+    (h / ".env").write_bytes(b"OLD=1\n")
+    _fail_nth_replace(monkeypatch, 2, OSError(errno.EIO, "x"), fail_rollback=True)
+    with pytest.raises(_sfs.SecureFsError):
+        _sfs.commit_pair(hfd, ".env", b"N=1\n", cfd, "cfg", b"c")
+    names = os.listdir(h)
+    assert [n for n in names if _BAK_RE.match(n)]
+    assert not [n for n in names if n.startswith(_sfs.TMP_PREFIX)]
+
+
+def _divergent_msg(fdp, monkeypatch, old=b"OLD=1\n", mode=None):
+    h, c, hfd, cfd = fdp
+    (h / ".env").write_bytes(old)
+    if mode is not None:
+        os.chmod(h / ".env", mode)
+    _fail_nth_replace(monkeypatch, 2, OSError(errno.EIO, SENTINEL), fail_rollback=True)
+    with pytest.raises(_sfs.SecureFsError) as ei:
+        _sfs.commit_pair(hfd, ".env", b"N=1\n", cfd, "cfg", b"c")
+    return h, ei.value
+
+
+def test_backup_mode_0600_even_if_env_was_0644(fdp, monkeypatch):
+    h, _ = _divergent_msg(fdp, monkeypatch, mode=0o644)
+    (bak,) = [n for n in os.listdir(h) if n.startswith(_sfs.BAK_PREFIX)]
+    st = os.stat(h / bak)
+    assert st.st_mode & 0o077 == 0 and st.st_uid == os.getuid()
+
+
+def test_divergent_message_cites_backup_name_not_content(fdp, monkeypatch):
+    h, err = _divergent_msg(fdp, monkeypatch, old=f"K={SENTINEL}\n".encode())
+    (bak,) = [n for n in os.listdir(h) if n.startswith(_sfs.BAK_PREFIX)]
+    msg = str(err)
+    assert "estado possivelmente divergente" in msg
+    assert bak in msg and _BAK_RE.match(bak)
+    assert SENTINEL not in msg + repr(err)
+    assert err.__cause__ is None and err.__suppress_context__
+
+
+def test_previous_backup_warned_at_start_of_commit(fdp, capsys):
+    h, c, hfd, cfd = fdp
+    old = ".cve-agent-rollback-0123456789abcdef"
+    (h / old).write_bytes(b"K=1\n")
+    _sfs.commit_pair(hfd, ".env", b"N=1\n", cfd, "cfg", b"c")
+    err = capsys.readouterr().err
+    assert old in err and "K=1" not in err
+    assert (h / old).exists()  # nunca removido automaticamente
+
+
+def test_previous_backup_warning_ignores_invalid_names(fdp, capsys):
+    h, c, hfd, cfd = fdp
+    (h / ".cve-agent-rollback-\x1b[31mevil").write_bytes(b"x")
+    (h / ".cve-agent-rollback-ZZZZ").write_bytes(b"x")
+    _sfs.commit_pair(hfd, ".env", b"N=1\n", cfd, "cfg", b"c")
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "evil" not in err and "ZZZZ" not in err
+
+
+def test_rollback_backup_names_limit_and_validation(fdp):
+    h, _c, hfd, _cfd = fdp
+    for i in range(8):
+        (h / f".cve-agent-rollback-{i:016x}").write_bytes(b"x")
+    (h / ".cve-agent-rollback-bad").write_bytes(b"x")
+    names = _sfs.rollback_backup_names(hfd)
+    assert len(names) == 5 and all(_BAK_RE.match(n) for n in names)

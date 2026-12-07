@@ -691,10 +691,12 @@ def test_token_parsing_is_robust_to_unicode():
 
 def test_secret_file_permissions_are_enforced(tmp_path):
     from cve_agent.approvals.tokens import load_or_create_secret
+    from cve_agent.securefs import KeyFileError
 
     load_or_create_secret(tmp_path / "h")
     (tmp_path / "h" / "approval.key").chmod(0o644)
-    with pytest.raises(PermissionError, match="chmod 600"):
+    # contrato novo (task 008, A1/D15): fatal, mensagem fixa (KeyFileError), sem vazar a chave
+    with pytest.raises(KeyFileError):
         load_or_create_secret(tmp_path / "h")
 
 

@@ -1,4 +1,5 @@
 """Harness: configuração local (repo alvo, webhooks, chaves, estado) nunca pode ser versionada."""
+
 import subprocess
 from pathlib import Path
 

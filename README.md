@@ -40,6 +40,12 @@ Por padrão a política é `notify_only` (só avisa). Para abrir PRs, escolha `a
 - **`erro: falha ao criar o venv`** (Debian/Ubuntu): `sudo apt install python3-venv` ou instale o
   [`uv`](https://docs.astral.sh/uv/); o `install.sh` usa o `uv` automaticamente quando existe.
 - **Outro Python:** `PYTHON=/caminho/python3.12 ./install.sh`.
+- **Estado em `~/.cve-agent` (ou `CVE_AGENT_HOME`; vazio = padrão `~/.cve-agent`):** `config.yaml`
+  e `.env` ficam com permissão `0600`. Home de outro uid é erro fatal. Um symlink em `config.yaml`, no home ou em
+  `approval.key` é recusado. Valores do `.env` com `\t` ou separadores Unicode são recusados.
+- **Backup de rollback:** se o setup falha após gravar, o estado anterior fica em
+  `.cve-agent-rollback-*` (segredos antigos em 0600). É mantido para inspeção; **remoção manual**.
+- **Diagnóstico:** `CVE_AGENT_DEBUG=1` mostra classe do erro e `arquivo:linha:função`, sem valores.
 
 </details>
 
@@ -125,7 +131,7 @@ Lockfiles suportados: package-lock/npm-shrinkwrap, yarn.lock (v1), pnpm-lock, re
 ## Desenvolvimento
 
 ```bash
-pytest --cov=cve_agent && ruff check . && mypy src
+scripts/check.sh   # ruff check + ruff format --check + mypy + pytest (usa .venv/bin/python se existir)
 ```
 
 ### Auditoria de dependências
@@ -134,8 +140,20 @@ pytest --cov=cve_agent && ruff check . && mypy src
 pip install -e ".[dev]" && scripts/audit-deps.sh
 ```
 
-Executa `pip-audit --strict` sobre o ambiente instalado. Requer rede (PyPI/OSV) e fica **fora do
+Executa `pip-audit --strict` sobre os pins do ambiente (as versões efetivamente instaladas no venv
+via `importlib.metadata`, sem o projeto editável). Requer rede (PyPI/OSV) e fica **fora do
 pytest**, que roda offline. Falha fechada: qualquer CVE conhecido, ou impossibilidade de auditar
 (ex.: sem rede), termina com exit code diferente de 0. CVE sem correção disponível só passa com
 entrada datada e justificada em `.pip-audit-ignore` (`ID  expira AAAA-MM-DD  motivo`); entrada
 expirada volta a falhar.
+
+### Comportamento visível de hardening (0.2.4)
+
+- `approval.key` inválida (symlink, FIFO, bits frouxos, curta, não-hex, grande demais) é erro fatal
+  com mensagem fixa; para rotacionar, remova o arquivo e reinicie.
+- `.env` legado com valor vazio ou com `\t`/separadores Unicode (`\x0b`, `\x85`, U+2028/9 etc.)
+  falha no merge do setup, citando só a chave; corrija ou remova a linha.
+- `CVE_AGENT_DEBUG=1` mostra apenas classe e `arquivo:linha em função`, nunca a mensagem.
+- Sandbox: credenciais symlinkadas, FIFO ou acima do limite (1 MiB / 16 MiB) são puladas com aviso.
+- Em runtime o home exato `~/.cve-agent` é corrigido para 0700, com aviso.
+- Mutação do `securefs`: `python scripts/mutation-securefs.py` (187 mutantes).

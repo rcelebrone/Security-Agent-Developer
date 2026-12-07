@@ -3,6 +3,7 @@ só o worktree gravável. Fail-closed: sem bwrap o operador precisa declarar `sa
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -11,6 +12,13 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+
+from cve_agent import securefs
+
+log = logging.getLogger(__name__)
+
+CRED_MAX_BYTES = 1 * 1024 * 1024
+CLAUDE_JSON_MAX_BYTES = 16 * 1024 * 1024
 
 # Toolchains sob $HOME expostas SOMENTE leitura (para node/python/cargo existirem no sandbox)
 TOOLCHAIN_DIRS = [".nvm", ".volta", ".pyenv", ".asdf", ".rustup", ".cargo", ".bun", ".local"]
@@ -76,12 +84,20 @@ class Sandbox:
             return
         home = Path.home()
         with tempfile.TemporaryDirectory(prefix="cve-agent-cli-") as d:
-            os.chmod(d, 0o700)
-            for src, dst in ((home / ".claude" / ".credentials.json", ".credentials.json"),
-                             (home / ".claude.json", ".claude.json")):  # fmt: skip
-                if src.is_file():
-                    shutil.copyfile(src, Path(d) / dst)
-                    os.chmod(Path(d) / dst, 0o600)
+            dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                for src, dst, limit in (
+                    (home / ".claude" / ".credentials.json", ".credentials.json", CRED_MAX_BYTES),
+                    (home / ".claude.json", ".claude.json", CLAUDE_JSON_MAX_BYTES),
+                ):
+                    try:
+                        securefs.copy_regular_file(src, dfd, dst, max_bytes=limit)
+                    except FileNotFoundError:
+                        continue  # origem ausente: comportamento atual (não é erro)
+                    except (securefs.SecureFsError, OSError):
+                        log.warning("cópia de %s para o perfil do CLI pulada (recusada)", dst)
+            finally:
+                os.close(dfd)
             yield Path(d)
 
     def wrap(

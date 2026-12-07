@@ -4,26 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import os
-import secrets
 from pathlib import Path
+
+from cve_agent import securefs
 
 ACTIONS = ("approve", "deny")
 
 
 def load_or_create_secret(home: Path) -> bytes:
-    path = home / "approval.key"
-    if path.exists():
-        if path.stat().st_mode & 0o077:
-            raise PermissionError(f"{path} deve ser acessível só pelo dono (chmod 600)")
-        return bytes.fromhex(path.read_text().strip())
-    home.mkdir(parents=True, exist_ok=True)
-    home.chmod(0o700)
-    key = secrets.token_bytes(32)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(key.hex())
-    return key
+    """Chave HMAC de aprovação via ``securefs`` (D15): defeito => ``KeyFileError`` fatal."""
+    return securefs.load_or_create_key_in_home(home)
 
 
 def _mac(secret: bytes, approval_id: int, action: str, exp: int) -> str:

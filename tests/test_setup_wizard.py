@@ -491,3 +491,141 @@ def test_load_env_file_closes_fd(tmp_path):
         sw.load_env_file(p, {})
         sw.load_env_file(tmp_path, {})
     assert len(os.listdir("/proc/self/fd")) <= before
+
+
+# ── T026: "criado por mim" e aviso de backups (I7/E4, SEC-028/029) ──
+
+import re as _re  # noqa: E402
+
+_BAK = ".cve-agent-rollback-0123456789abcdef"
+
+
+def _wizard_run(tmp_path, monkeypatch, home, *, secret=True):
+    repo = make_repo(tmp_path)
+    monkeypatch.setattr(sw, "check_prereqs", lambda **k: [sw.Check("git", True, True), *_ok()])
+    items = ["claude", str(repo), "", "", "", ""]
+    items += ["generic", WEBHOOK, "n", "n"] if secret else ["none", "n"]
+    answers = iter(items)
+    monkeypatch.setattr("typer.prompt", lambda text, default=None, **k: next(answers) or default)
+    monkeypatch.setattr("typer.confirm", lambda *a, **k: next(answers) == "y")
+    return sw.run_wizard(sw.SetupOptions(config_path=home / "config.yaml"))
+
+
+def _fail_second_replace(monkeypatch, hook=None):
+    real = os.replace
+    calls = []
+
+    def fake(src, dst, **kw):
+        calls.append(dst)
+        if len(calls) == 2:
+            if hook:
+                hook()
+            raise OSError(5, "boom")
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(os, "replace", fake)
+
+
+def test_failed_commit_removes_state_db_it_created(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("CVE_AGENT_HOME", str(home))
+    _fail_second_replace(monkeypatch)
+    with pytest.raises(sw.SetupError):
+        _wizard_run(tmp_path, monkeypatch, home)
+    assert os.listdir(home) == []  # sem state.db/.env/config.yaml/tmp/backup
+
+
+def test_failed_commit_without_secrets_removes_created_state_db(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("CVE_AGENT_HOME", str(home))
+
+    def boom(*a, **k):
+        raise OSError(5, "boom")
+
+    monkeypatch.setattr(sw.securefs, "write_atomic", boom)
+    with pytest.raises(sw.SetupError):
+        _wizard_run(tmp_path, monkeypatch, home, secret=False)
+    assert "state.db" not in os.listdir(home)
+
+
+def test_failed_commit_keeps_preexisting_state_db(tmp_path, monkeypatch):
+    import sqlite3
+
+    home = tmp_path / "h"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("CVE_AGENT_HOME", str(home))
+    con = sqlite3.connect(home / "state.db")
+    con.execute("create table t(x)")
+    con.commit()
+    con.close()
+    (home / "state.db").chmod(0o600)
+    ino = (home / "state.db").stat().st_ino
+    _fail_second_replace(monkeypatch)
+    with pytest.raises(sw.SetupError):
+        _wizard_run(tmp_path, monkeypatch, home)
+    assert (home / "state.db").stat().st_ino == ino
+
+
+def test_failed_commit_keeps_state_db_with_swapped_inode(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("CVE_AGENT_HOME", str(home))
+
+    def swap():
+        os.unlink(home / "state.db")
+        (home / "state.db").write_text("alheio")
+
+    _fail_second_replace(monkeypatch, swap)
+    with pytest.raises(sw.SetupError):
+        _wizard_run(tmp_path, monkeypatch, home)
+    assert (home / "state.db").read_text() == "alheio"
+
+
+def test_rollback_backup_warning_at_start_is_escaped_and_validated(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "h"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("CVE_AGENT_HOME", str(home))
+    (home / _BAK).write_text("x")
+    evil = ".cve-agent-rollback-\x1b[31m[bold]PWN\x1b[0m"
+    (home / evil).write_text("x")
+    _wizard_run(tmp_path, monkeypatch, home, secret=False)
+    out = capsys.readouterr().out
+    flat = _re.sub(r"\s+", "", out)
+    assert _BAK in flat
+    assert "PWN" not in out and "\x1b" not in out
+    assert out.index("aviso") < out.index("2/5")
+
+
+# ── T028: write_env_file (API pública estável) e check_state_files do securefs (I13) ──
+
+
+def test_write_env_file_characterization(tmp_path):
+    p = tmp_path / "h" / ".env"
+    out = sw.write_env_file({"NVD_API_KEY": "n1", "GITHUB_TOKEN": "g1"}, p)
+    assert out == p
+    assert p.read_bytes() == b"GITHUB_TOKEN='g1'\nNVD_API_KEY='n1'\n"  # ordenado, aspas simples
+    sw.write_env_file({"GITHUB_TOKEN": "g2"}, p)  # mescla preservando o restante
+    assert p.read_bytes() == b"GITHUB_TOKEN='g2'\nNVD_API_KEY='n1'\n"
+    assert (
+        stat.S_IMODE(p.stat().st_mode) == 0o600 and stat.S_IMODE(p.parent.stat().st_mode) == 0o700
+    )
+
+
+def test_write_env_file_documents_stable_public_api():
+    assert "API pública estável" in (sw.write_env_file.__doc__ or "")
+    assert "sem uso em produção" in (sw.write_env_file.__doc__ or "")
+
+
+def test_wizard_uses_securefs_check_state_files(tmp_path):
+    assert not hasattr(sw, "_check_state_files")
+    home = tmp_path / "h"
+    home.mkdir(mode=0o700)
+    (home / "state.db").symlink_to(tmp_path / "alvo")
+    fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(sw.SetupError, match="state.db"):
+            sw._check_state(fd)
+    finally:
+        os.close(fd)

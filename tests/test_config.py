@@ -54,3 +54,78 @@ def test_duplicate_repo_names_rejected(tmp_path):
 def test_missing_file(tmp_path):
     with pytest.raises(ConfigError, match="init"):
         load_config(tmp_path / "nope.yaml", env={})
+
+
+# --- T022: home_dir delega a securefs.home_path; load_raw por fd ------------------------------
+import os  # noqa: E402
+
+from cve_agent import securefs  # noqa: E402
+from cve_agent.config import default_config_path, home_dir, load_raw  # noqa: E402
+
+
+@pytest.mark.parametrize("val", ["", "   ", "\t"])
+def test_home_dir_vazio_usa_padrao(monkeypatch, val):
+    monkeypatch.setenv("CVE_AGENT_HOME", val)
+    assert home_dir() == securefs.home_path()
+    assert home_dir().name == ".cve-agent"
+
+
+def test_home_dir_valor_inalterado_e_absoluto(monkeypatch, tmp_path):
+    monkeypatch.setenv("CVE_AGENT_HOME", str(tmp_path / "x"))
+    assert home_dir() == tmp_path / "x"
+    assert default_config_path() == tmp_path / "x" / "config.yaml"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CVE_AGENT_HOME", "rel")
+    assert home_dir() == tmp_path / "rel"
+
+
+def test_yaml_invalido_nao_vaza_trecho(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("a: SENTINELA_SEGREDO\nb: [unclosed\n  - x: : :\n")
+    with pytest.raises(ConfigError) as ei:
+        load_raw(p)
+    msg = str(ei.value)
+    assert "SENTINELA_SEGREDO" not in msg
+    assert "linha" in msg and "coluna" in msg
+
+
+def test_symlink_recusado_com_dica(tmp_path):
+    real = tmp_path / "real.yaml"
+    real.write_text("daemon: {}\n")
+    link = tmp_path / "c.yaml"
+    link.symlink_to(real)
+    with pytest.raises(ConfigError, match="caminho real"):
+        load_raw(link)
+
+
+def test_load_raw_ausente_mantem_mensagem(tmp_path):
+    with pytest.raises(ConfigError, match="init"):
+        load_raw(tmp_path / "nope.yaml")
+    with pytest.raises(ConfigError, match="init"):
+        load_raw(tmp_path / "semdir" / "c.yaml")
+
+
+def test_load_raw_grande_ou_nao_utf8(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_bytes(b"a: " + b"x" * (1024 * 1024 + 10))
+    with pytest.raises(ConfigError):
+        load_raw(p)
+    p.write_bytes(b"a: \xff\xfe\n")
+    with pytest.raises(ConfigError):
+        load_raw(p)
+
+
+def test_load_raw_topo_nao_mapeamento_e_vazio(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("- a\n")
+    with pytest.raises(ConfigError, match="mapeamento"):
+        load_raw(p)
+    p.write_text("")
+    assert load_raw(p) == {}
+
+
+def test_load_raw_aceita_dono_qualquer_modo_0644(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("daemon: {}\n")
+    os.chmod(p, 0o644)
+    assert load_raw(p) == {"daemon": {}}

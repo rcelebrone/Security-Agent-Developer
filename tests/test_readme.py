@@ -15,3 +15,42 @@ def test_real_clone_url_and_cd():
 def test_documents_audit_deps():
     assert "scripts/audit-deps.sh" in README
     assert ".pip-audit-ignore" in README
+
+
+def test_audit_uses_environment_pins():
+    assert "ambiente instalado" not in README
+    assert "pins do ambiente" in README
+
+
+def test_documents_check_script():
+    assert "scripts/check.sh" in README
+    script = Path(__file__).resolve().parent.parent / "scripts" / "check.sh"
+    assert script.is_file()
+    assert script.stat().st_mode & 0o111
+    text = script.read_text(encoding="utf-8")
+    assert "set -euo pipefail" in text
+    for gate in ("ruff check", "ruff format --check", "mypy", "pytest"):
+        assert gate in text
+
+
+def test_documents_rollback_backup_retention():
+    assert ".cve-agent-rollback-" in README
+    assert "remoção manual" in README
+
+
+def test_documents_state_file_hardening():
+    assert "config.yaml" in README and "0600" in README
+    assert "outro uid" in README
+    assert "symlink" in README
+    assert "approval.key" in README
+
+
+def test_documents_debug_and_home_env():
+    assert "CVE_AGENT_DEBUG=1" in README
+    assert "CVE_AGENT_HOME" in README
+    assert "vazio" in README
+
+
+def test_documents_env_value_rejections():
+    assert "\\t" in README
+    assert "Unicode" in README
