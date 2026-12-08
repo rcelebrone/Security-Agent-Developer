@@ -65,3 +65,8 @@ Ambiente: `CVE_AGENT_HOME`/cópias em `/tmp/claude-1000/s/574994021521/scratchpa
 
 **Veredito:** ✅ APROVADO (com 2 defeitos Sev3 e 1 Sev4 para decisão do Tech Lead sobre bloquear ou não)
 <!-- Gate paralelo (manager § 🔀): o QA NÃO altera o task.md — o join do TL consolida Status e Log. -->
+
+## Anexo de decisão (task 009, 2026-12-08, sob mandato de autonomia do usuário)
+- **OM-QA-1:** aprovada/atendida — `scripts/check.sh` impõe cobertura global ≥ 93% (limiar por módulo adiado).
+- **OM-QA-2:** aprovada/atendida — `scripts/smoke-install.sh` (`bash -n`, `shellcheck` se disponível, instalação em clone limpo).
+- **OM-QA-3:** atendida — `tests/test_setup_e2e.py` (nenhum segredo em stdout/stderr/environ) da task 008.

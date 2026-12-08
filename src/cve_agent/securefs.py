@@ -15,11 +15,18 @@ import shlex
 import stat
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+try:  # POSIX; ausente => commit_pair segue sem lock (aviso)
+    import fcntl
+except ImportError:  # pragma: no cover - plataforma sem fcntl
+    fcntl = None  # type: ignore[assignment]
 
 TMP_PREFIX = ".cve-agent-tmp-"
 BAK_PREFIX = ".cve-agent-rollback-"
+_SAT = ("-wal", "-shm", "-journal")
 STATE_FILES = ("state.db", "state.db-wal", "state.db-shm", "state.db-journal")
 DEFAULT_MAX_BYTES = 65536
 _BAK_NAME_RE = re.compile(r"\.cve-agent-rollback-[0-9a-f]{16}")
@@ -37,6 +44,14 @@ class SecureFsError(Exception):
 
 class KeyFileError(SecureFsError):
     """``approval.key`` inválida/insegura/inacessível. Fatal, mensagem fixa (D15)."""
+
+
+class SymlinkRefusedError(SecureFsError):
+    """Alvo é link simbólico (recusado). Chamadores decidem pelo tipo, nunca pelo texto."""
+
+
+class NotRegularError(SecureFsError):
+    """Alvo existe mas não é arquivo regular (FIFO, diretório, dispositivo...)."""
 
 
 class InsecureModeError(SecureFsError):
@@ -278,17 +293,21 @@ def fstatat_nofollow(dfd: int, name: str) -> os.stat_result | None:
         raise _fail(f"não foi possível inspecionar o arquivo ({_errname(exc.errno)})") from None
 
 
-def check_state_files(dfd: int) -> None:
-    """``state.db`` e satélites do SQLite: regulares e do uid, sem seguir link (D8d, D16).
+def check_state_files(dfd: int, db_name: str = "state.db") -> None:
+    """Banco e satélites do SQLite: regulares e do uid, sem seguir link (D8d, D16).
 
-    Usa só ``fstatat`` (nunca abre; FIFO não trava). Inclui symlink dangling.
+    Usa só ``fstatat`` (nunca abre; FIFO não trava). Inclui symlink dangling. ``db_name``
+    default = ``state.db`` (satélites ``-wal/-shm/-journal`` derivados do nome).
     """
-    for name in STATE_FILES:
+    names = STATE_FILES if db_name == "state.db" else (db_name, *(db_name + x for x in _SAT))
+    for name in names:
         st = fstatat_nofollow(dfd, name)
         if st is None:
             continue
         if not stat.S_ISREG(st.st_mode):
-            raise _fail(f"{name} no home não é um arquivo regular (link simbólico?); recusado")
+            raise NotRegularError(
+                f"{name} no home não é um arquivo regular (link simbólico?); recusado"
+            )
         if st.st_uid != os.getuid():
             raise _fail(f"{name} no home pertence a outro usuário; recusado")
 
@@ -316,12 +335,12 @@ def secure_read(
         return None
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise _fail(f"{shown} é um link simbólico; recusado") from None
+            raise SymlinkRefusedError(f"{shown} é um link simbólico; recusado") from None
         raise _fail(f"não foi possível ler {shown} ({_errname(exc.errno)})") from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            raise _fail(f"{shown} não é um arquivo regular; recusado")
+            raise NotRegularError(f"{shown} não é um arquivo regular; recusado")
         if require_owner and st.st_uid != os.getuid():
             raise _fail(f"{shown} pertence a outro usuário; recusado")
         if st.st_mode & forbid_mode_bits:
@@ -468,12 +487,12 @@ def precreate_state_file(dfd: int, name: str) -> tuple[bool, tuple[int, int]]:
             fd = os.open(name, os.O_RDONLY | base, dir_fd=dfd)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise _fail(f"{name} no home é um link simbólico; recusado") from None
+            raise SymlinkRefusedError(f"{name} no home é um link simbólico; recusado") from None
         raise _fail(f"não foi possível preparar {name} ({_errname(exc.errno)})") from None
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            raise _fail(f"{name} no home não é um arquivo regular; recusado")
+            raise NotRegularError(f"{name} no home não é um arquivo regular; recusado")
         if st.st_uid != os.getuid():
             raise _fail(f"{name} no home pertence a outro usuário; recusado")
         os.fchmod(fd, 0o600)
@@ -539,12 +558,12 @@ def copy_regular_file(
         raise FileNotFoundError(errno.ENOENT, "origem ausente") from None
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise _fail(f"{shown} é um link simbólico; cópia recusada") from None
+            raise SymlinkRefusedError(f"{shown} é um link simbólico; cópia recusada") from None
         raise _fail(f"não foi possível ler {shown} ({_errname(exc.errno)})") from None
     try:
         st = os.fstat(sfd)
         if not stat.S_ISREG(st.st_mode):
-            raise _fail(f"{shown} não é um arquivo regular; cópia recusada")
+            raise NotRegularError(f"{shown} não é um arquivo regular; cópia recusada")
         if st.st_uid != os.getuid():
             raise _fail(f"{shown} pertence a outro usuário; cópia recusada")
         if st.st_size > max_bytes:
@@ -601,6 +620,12 @@ def _key_error(name: str, extra: str = "") -> KeyFileError:
     )
 
 
+_FORMAT_HINT = (
+    "; motivo: formato (esperado hex puro com no máx. uma quebra de linha final; "
+    "sem CRLF, espaços ou outros caracteres)"
+)
+
+
 def _read_key(dfd: int, name: str, min_bytes: int) -> bytes | None:
     """Chave existente (bytes) ou ``None`` se ausente; ``KeyFileError`` fixa em qualquer defeito."""
     bad = False
@@ -615,11 +640,9 @@ def _read_key(dfd: int, name: str, min_bytes: int) -> bytes | None:
         raise _key_error(name)  # fora do except: sem __context__
     if text is None:
         return None
-    if re.fullmatch(rf"[0-9a-fA-F]{{{2 * min_bytes},}}\n?", text) is None:
-        raise _key_error(name)
-    hexs = text.rstrip("\n")
-    if len(hexs) % 2:
-        raise _key_error(name)
+    hexs = text.removesuffix("\n")
+    if re.fullmatch(rf"[0-9a-fA-F]{{{2 * min_bytes},}}", hexs) is None or len(hexs) % 2:
+        raise _key_error(name, _FORMAT_HINT)
     return bytes.fromhex(hexs)
 
 
@@ -724,10 +747,13 @@ def _warn_previous_backups(dfd: int) -> None:
 def _copy_backup(dfd: int, rfd: int) -> str:
     content = b""
     while True:
-        chunk = os.read(rfd, 65536)
+        chunk = os.read(rfd, DEFAULT_MAX_BYTES + 1 - len(content))
         if not chunk:
             break
         content += chunk
+        if len(content) > DEFAULT_MAX_BYTES:
+            del content
+            raise _fail(f"o .env atual excede o limite de {DEFAULT_MAX_BYTES} bytes; recusado")
     try:
         return create_tmp(dfd, content, BAK_PREFIX)
     finally:
@@ -751,7 +777,7 @@ def _prepare_rollback(dfd: int, env_name: str) -> tuple[str | None, bool]:
     try:
         st = os.fstat(rfd)
         if not stat.S_ISREG(st.st_mode):
-            raise _fail("o .env atual não é um arquivo regular; recusado")
+            raise NotRegularError("o .env atual não é um arquivo regular; recusado")
         if st.st_uid != os.getuid():
             bak = _copy_backup(dfd, rfd)  # inode alheio: cópia nossa (0600, dono = uid)
             return bak, True
@@ -783,9 +809,53 @@ def _divergent_msg(bak: str | None) -> str:
     return msg
 
 
+def _existing(dfd: int, name: str | None) -> str | None:
+    """``name`` só se o arquivo ainda existe (o rollback pode ter consumido o backup)."""
+    if name is None:
+        return None
+    try:
+        return name if _present(dfd, name) else None
+    except SecureFsError:
+        return name  # inspeção falhou: na dúvida, cita (o backup é preservado)
+
+
 def _present(dfd: int, name: str) -> bool:
     """Existência por ``fstatat`` sem seguir link; erro de inspeção levanta ``SecureFsError``."""
     return fstatat_nofollow(dfd, name) is not None
+
+
+@contextmanager
+def _flock_home(dfd: int) -> Iterator[None]:
+    """Lock exclusivo não bloqueante no fd do home durante ``commit_pair`` (ADR 001 E10).
+
+    Segundo setup concorrente falha com mensagem fixa. ``flock`` indisponível (módulo ausente
+    ou FS sem suporte) => aviso e segue sem lock. O kernel libera o lock em crash.
+    """
+    locked = False
+    if fcntl is None:
+        _warn("aviso: lock do home indisponível nesta plataforma; seguindo sem lock")
+    else:
+        try:
+            fcntl.flock(dfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except BlockingIOError:
+            raise _fail(
+                "outro setup parece estar em andamento no home; aguarde e tente novamente"
+            ) from None
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL):
+                raise _fail(
+                    f"não foi possível obter o lock do home ({_errname(exc.errno)})"
+                ) from None
+            _warn("aviso: lock do home indisponível neste sistema de arquivos; seguindo sem lock")
+    try:
+        yield
+    finally:
+        if locked and fcntl is not None:
+            try:
+                fcntl.flock(dfd, fcntl.LOCK_UN)
+            except OSError:
+                pass
 
 
 def commit_pair(
@@ -811,6 +881,19 @@ def commit_pair(
     require_dir_fd()
     _check_simple_name(env_name)
     _check_simple_name(cfg_name)
+    with _flock_home(env_dfd):
+        _commit_pair_locked(env_dfd, env_name, env_data, cfg_dfd, cfg_name, cfg_data, before_commit)
+
+
+def _commit_pair_locked(
+    env_dfd: int,
+    env_name: str,
+    env_data: bytes,
+    cfg_dfd: int,
+    cfg_name: str,
+    cfg_data: bytes,
+    before_commit: Callable[[], None] | None,
+) -> None:
     tmp_env: str | None = None
     tmp_cfg: str | None = None
     bak: str | None = None
@@ -858,7 +941,7 @@ def commit_pair(
                 diverged = True
             if diverged:
                 keep_bak = True
-                raise _fail(_divergent_msg(bak)) from None
+                raise _fail(_divergent_msg(_existing(env_dfd, bak))) from None
             if not isinstance(exc, Exception):
                 raise
             if env_new:

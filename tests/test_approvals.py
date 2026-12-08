@@ -207,3 +207,11 @@ def test_server_request_path_has_no_fix_mode_or_warning(server, capsys):
         assert "aviso" not in capsys.readouterr().err
     finally:
         os.chmod(path.parent, 0o700)
+
+
+def test_token_boundary_now_equals_exp_is_refused():
+    exp = int(NOW) + 60
+    t = make_token(SECRET, 7, "approve", exp)
+    assert verify_token(SECRET, t, exp - 1) == (7, "approve")
+    assert verify_token(SECRET, t, exp) is None  # fronteira: now == exp já expirou
+    assert verify_token(SECRET, t, exp + 1) is None

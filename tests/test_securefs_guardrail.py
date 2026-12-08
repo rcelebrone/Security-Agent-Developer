@@ -536,3 +536,37 @@ def test_guardrail_falha_com_violacao_e_passa_sem_ela() -> None:
     for case in sorted(_BAD):
         injected = real + "\n\n" + _BAD[case][0].replace("def f(", "def _injetada(")
         assert bad(injected), case
+
+
+# ---------------------------------------------------------------- P5: sem `in str(exc)` em src/
+def _str_exc_membership(source: str) -> list[int]:
+    """Linhas com ``"x" in str(exc)`` / ``not in str(e)`` (decisão por texto de mensagem)."""
+    hits: list[int] = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Compare):
+            continue
+        for op, comp in zip(node.ops, node.comparators, strict=True):
+            if (
+                isinstance(op, ast.In | ast.NotIn)
+                and isinstance(comp, ast.Call)
+                and isinstance(comp.func, ast.Name)
+                and comp.func.id == "str"
+            ):
+                hits.append(node.lineno)
+    return hits
+
+
+def test_src_never_decides_on_exception_message_text() -> None:
+    found = {
+        f"{p.relative_to(SRC).as_posix()}:{ln}": None
+        for p in SRC.rglob("*.py")
+        for ln in _str_exc_membership(p.read_text(encoding="utf-8"))
+    }
+    assert not found, f"use exceções tipadas em vez de `in str(exc)`: {sorted(found)}"
+
+
+def test_str_exc_detector_flags_known_patterns() -> None:
+    assert _str_exc_membership("if 'x' in str(exc):\n    pass\n") == [1]
+    assert _str_exc_membership("ok = 'x' not in str(e)\n") == [1]
+    assert _str_exc_membership("if 'x' in names:\n    pass\n") == []
+    assert _str_exc_membership("m = str(exc)\n") == []

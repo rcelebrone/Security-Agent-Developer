@@ -129,3 +129,24 @@ def test_load_raw_aceita_dono_qualquer_modo_0644(tmp_path):
     p.write_text("daemon: {}\n")
     os.chmod(p, 0o644)
     assert load_raw(p) == {"daemon": {}}
+
+
+def test_load_raw_symlink_decided_by_type_not_message(tmp_path, monkeypatch):
+    """P5: a dica de symlink depende do tipo da exceção, não do texto da mensagem."""
+    p = tmp_path / "c.yaml"
+    p.write_text("daemon: {}\n")
+
+    def boom(*a, **k):
+        raise securefs.SecureFsError("texto qualquer com link simbólico")
+
+    monkeypatch.setattr(securefs, "secure_read", boom)
+    with pytest.raises(ConfigError) as ei:
+        load_raw(p)
+    assert "caminho real" not in str(ei.value)  # mensagem coincidente não dispara a dica
+
+    def boom2(*a, **k):
+        raise securefs.SymlinkRefusedError("qualquer")
+
+    monkeypatch.setattr(securefs, "secure_read", boom2)
+    with pytest.raises(ConfigError, match="caminho real"):
+        load_raw(p)

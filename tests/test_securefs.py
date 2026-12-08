@@ -1014,3 +1014,51 @@ def test_copy_regular_message_has_no_content(tmp_path, cdst):
     with pytest.raises(SecureFsError) as ei:
         securefs.copy_regular_file(tmp_path / "src.json", fd, "out.json", 1024)
     assert "src.json" in str(ei.value)
+
+
+# ------------------------------------------------- P2 (SEC-042): teto do _copy_backup
+@pytest.mark.parametrize("size,ok", [(65536, True), (65537, False)])
+def test_copy_backup_size_cap(pair, monkeypatch, size, ok):
+    h, c, hfd, cfd = pair
+    (h / ".env").write_bytes(b"A" * size)
+
+    def nolink(*a, **k):
+        raise OSError(errno.EPERM, "x")
+
+    monkeypatch.setattr(os, "link", nolink)  # força o fallback de cópia
+    if ok:
+        securefs.commit_pair(hfd, ".env", b"N=1\n", cfd, "cfg", b"c")
+        assert (h / ".env").read_bytes() == b"N=1\n"
+        return
+    with pytest.raises(SecureFsError) as ei:
+        securefs.commit_pair(hfd, ".env", b"N=1\n", cfd, "cfg", b"c")
+    assert "limite" in str(ei.value) and "AAAA" not in str(ei.value)
+    assert (h / ".env").read_bytes() == b"A" * size  # intacto
+    assert os.listdir(h) == [".env"]  # sem backup/temporário residual
+
+
+# ------------------------------------------------- P5: exceções tipadas
+def test_secure_read_symlink_raises_typed(tmp_path):
+    (tmp_path / "real").write_text("x")
+    (tmp_path / "ln").symlink_to(tmp_path / "real")
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(securefs.SymlinkRefusedError):
+            securefs.secure_read(fd, "ln")
+    finally:
+        os.close(fd)
+
+
+def test_secure_read_non_regular_raises_typed(tmp_path):
+    os.mkfifo(tmp_path / "ff", 0o600)
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(securefs.NotRegularError):
+            securefs.secure_read(fd, "ff")
+    finally:
+        os.close(fd)
+
+
+def test_typed_errors_are_securefs_errors():
+    assert issubclass(securefs.SymlinkRefusedError, SecureFsError)
+    assert issubclass(securefs.NotRegularError, SecureFsError)

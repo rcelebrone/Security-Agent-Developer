@@ -155,7 +155,11 @@ def _merge_env(dfd: int, name: str, shown: Path, values: Mapping[str, str]) -> b
     current = securefs.secure_read(dfd, name, display=str(shown))
     merged = _parse_env(current) if current else {}
     for k, v in merged.items():
-        _check_value(k, v)
+        if not _value_ok(v):
+            raise SetupError(
+                f"valor inválido para {k} no .env atual (vazio ou com aspas/quebra de "
+                f"linha/controle); remova ou corrija a linha {k}"
+            )
     merged.update(values)
     return _render_checked(merged)
 

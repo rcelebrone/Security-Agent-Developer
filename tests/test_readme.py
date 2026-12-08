@@ -54,3 +54,13 @@ def test_documents_debug_and_home_env():
 def test_documents_env_value_rejections():
     assert "\\t" in README
     assert "Unicode" in README
+
+
+def test_cli_runner_keeps_strict_mcp_config():
+    """A1 (task 009): copiar .claude.json inteiro só é aceitável porque os MCPs não são carregados."""
+    from pathlib import Path
+
+    src = (
+        Path(__file__).resolve().parent.parent / "src/cve_agent/agents/cli_runner.py"
+    ).read_text()
+    assert "--strict-mcp-config" in src

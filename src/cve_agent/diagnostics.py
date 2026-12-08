@@ -8,7 +8,9 @@ locals ou encadeamento (``__cause__``/``__context__``). Caminhos são relativos 
 from __future__ import annotations
 
 import os
+import sys
 import traceback
+from types import TracebackType
 
 from cve_agent.redact import redact
 
@@ -35,3 +37,19 @@ def safe_trace(exc: BaseException) -> str:
         code = frame.f_code
         lines.append(f"{_rel(code.co_filename)}:{lineno} em {code.co_name}")
     return redact("\n".join(lines))
+
+
+def safe_excepthook(
+    exc_type: type[BaseException], exc: BaseException, tb: TracebackType | None
+) -> None:
+    """``sys.excepthook`` que redige segredos antes de imprimir; falha própria não vaza."""
+    try:
+        text = redact("".join(traceback.format_exception(exc_type, exc, tb)))
+        sys.stderr.write(text)
+    except Exception:
+        # Sem o hook padrão (poderia imprimir o segredo): só a classe, nome fixo.
+        sys.stderr.write(f"{getattr(exc_type, '__qualname__', 'Exception')}: erro não detalhado\n")
+
+
+def install_excepthook() -> None:
+    sys.excepthook = safe_excepthook

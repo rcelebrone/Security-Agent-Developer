@@ -170,15 +170,22 @@ def test_message_identical_regardless_of_invalid_char_position(tmp_path, dfd):
     assert len(msgs) == 1
 
 
-def test_message_same_for_different_defect_kinds(tmp_path, dfd):
-    msgs = set()
-    for defect in ("short", "non-hex", "empty", "mode-0644"):
+def test_message_same_within_defect_class(tmp_path, dfd):
+    """P6: duas classes de mensagem fixas — "formato" (conteúdo) e as demais (modo etc.)."""
+    fmt, other = set(), set()
+    for defect, bucket in (
+        ("short", fmt),
+        ("non-hex", fmt),
+        ("empty", fmt),
+        ("mode-0644", other),
+        ("mode-0640", other),
+    ):
         DEFECTS[defect](tmp_path)
         with pytest.raises(KeyFileError) as ei:
             securefs.load_or_create_key(dfd, "approval.key")
-        msgs.add(str(ei.value))
+        bucket.add(str(ei.value))
         os.unlink(tmp_path / "approval.key")
-    assert len(msgs) == 1
+    assert len(fmt) == 1 and len(other) == 1 and fmt != other
 
 
 def test_min_bytes_parameter(tmp_path, dfd):
@@ -419,3 +426,48 @@ def test_in_home_fd_stable_on_failures(tmp_path):
         with pytest.raises(KeyFileError):
             securefs.load_or_create_key_in_home(home)
     assert len(os.listdir("/proc/self/fd")) == before
+
+
+# ------------------------------------------------------ P6 (QA D2): motivo "formato"
+@pytest.mark.parametrize(
+    "raw",
+    [
+        (GOOD + "\r\n").encode(),
+        (GOOD + " ").encode(),
+        (GOOD + "\n ").encode(),
+        (GOOD[:-1] + "g").encode(),
+    ],
+    ids=["crlf", "trailing-space", "newline-space", "non-hex"],
+)
+def test_format_defect_names_reason_without_leaking(tmp_path, dfd, raw):
+    _key(tmp_path, raw)
+    with pytest.raises(KeyFileError) as ei:
+        securefs.load_or_create_key(dfd, "approval.key")
+    msg = str(ei.value)
+    assert "formato" in msg and "CRLF" in msg
+    assert GOOD[:16] not in msg and "approval.key" in msg and "invalida" in msg
+
+
+def test_mode_defect_does_not_claim_format(tmp_path, dfd):
+    _key(tmp_path, GOOD.encode(), 0o644)
+    with pytest.raises(KeyFileError) as ei:
+        securefs.load_or_create_key(dfd, "approval.key")
+    assert "formato" not in str(ei.value)
+
+
+# ------------------------------------------------------ P2 (OM-SEC-11): fix_mode só no home exato
+@pytest.mark.parametrize("variant,fixed", [("exact", True), ("dotslash", False), ("other", False)])
+def test_fix_mode_only_on_exact_home(tmp_path, monkeypatch, variant, fixed):
+    home = tmp_path / "h"
+    home.mkdir()
+    os.chmod(home, 0o755)
+    monkeypatch.setenv("CVE_AGENT_HOME", str(home))
+    arg = {"exact": str(home), "dotslash": str(home) + "/.", "other": str(tmp_path / "o")}[variant]
+    if variant == "other":
+        (tmp_path / "o").mkdir()
+        os.chmod(tmp_path / "o", 0o755)
+        target = tmp_path / "o"
+    else:
+        target = home
+    securefs.load_or_create_key_in_home(arg)
+    assert (_mode(target) == 0o700) is fixed

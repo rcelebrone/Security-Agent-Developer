@@ -71,18 +71,6 @@ def _names(name: str) -> list[str]:
     return [name, *(name + suffix for suffix in _SATELLITE_SUFFIXES)]
 
 
-def _check_files(dfd: int, name: str) -> None:
-    """Principal e satélites: regulares e do uid, sem seguir link (inclusive dangling)."""
-    for n in _names(name):
-        st = securefs.fstatat_nofollow(dfd, n)
-        if st is None:
-            continue
-        if not stat.S_ISREG(st.st_mode):
-            raise securefs.SecureFsError(f"{n} não é um arquivo regular; recusado")
-        if st.st_uid != os.getuid():
-            raise securefs.SecureFsError(f"{n} pertence a outro usuário; recusado")
-
-
 def _harden_satellites(dfd: int, name: str) -> None:
     """``fchmod 0600`` por fd nos satélites regulares existentes (sem seguir link)."""
     for n in _names(name)[1:]:
@@ -126,7 +114,7 @@ class Database:
             dfd = securefs.open_dir_plain(parent, create=True, require_owner=True)
         conn: sqlite3.Connection | None = None
         try:
-            _check_files(dfd, name)
+            securefs.check_state_files(dfd, name)
             _, ident = securefs.precreate_state_file(dfd, name)
             _harden_satellites(dfd, name)
             conn = sqlite3.connect(abspath, timeout=10)

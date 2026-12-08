@@ -87,6 +87,10 @@ docker run -d --env-file .env -v cve-state:/home/agent/.cve-agent -v /srv/repos:
 - `claude` roda com `CLAUDE_CONFIG_DIR` **descartável** (só as credenciais são copiadas); settings,
   hooks e MCP que o agente escrever não persistem no seu `~/.claude`. As credenciais ficam legíveis
   a comandos permitidos dentro do sandbox (inerente ao modo `cli`); prefira `driver: api` em servidor.
+  **Atenção:** `~/.claude.json`, incluindo `mcpServers`, é copiado para o perfil descartável do sandbox
+  (sem filtragem). O `cli_runner` usa `--strict-mcp-config`, então esses MCPs **não são carregados**, mas
+  o arquivo (com eventuais tokens de MCP) fica legível dentro do sandbox, como as credenciais; não
+  deixe segredos de MCP em `~/.claude.json` se for usar o modo `cli`.
 - Arquivos alterados pelo agente passam por **allowlist de caminhos** (lockfiles e manifestos só em chaves de dependência; o
   *conteúdo* de lockfiles/requirements/Cargo.toml/go.mod não é inspecionado;
   código-fonte comum); configs executáveis (`*.config.js`, `build.rs`, `.pre-commit-config.yaml`,
@@ -131,8 +135,21 @@ Lockfiles suportados: package-lock/npm-shrinkwrap, yarn.lock (v1), pnpm-lock, re
 ## Desenvolvimento
 
 ```bash
-scripts/check.sh   # ruff check + ruff format --check + mypy + pytest (usa .venv/bin/python se existir)
+scripts/check.sh   # ruff check + ruff format --check + mypy + pytest com cobertura >= 93% (usa .venv/bin/python se existir)
 ```
+
+O `check.sh` apenas **avisa** ("reexecute a mutação") quando `src/cve_agent/securefs.py` difere do hash
+gravado em `scripts/.securefs.sha256`; após reexecutar `scripts/mutation-securefs.py`, regrave o hash.
+
+### Smoke do instalador
+
+```bash
+scripts/smoke-install.sh
+```
+
+Clona o repositório local num diretório temporário, roda `install.sh --yes --notify none` com
+`CVE_AGENT_HOME` temporário e confere `cve-agent --help` (além de `bash -n` e `shellcheck`, se
+instalado). Precisa de rede para o `pip install` e fica **fora do pytest**.
 
 ### Auditoria de dependências
 

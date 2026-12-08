@@ -17,7 +17,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from cve_agent import securefs
+from cve_agent import diagnostics, securefs
 from cve_agent.agents.base import AgentError
 from cve_agent.config import (
     ConfigError,
@@ -52,6 +52,7 @@ ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", help="Caminho 
 @app.callback()
 def _main() -> None:
     """Agente autônomo de detecção e remediação de CVEs."""
+    diagnostics.install_excepthook()  # tracebacks não tratados saem redigidos
     load_env_file()  # segredos do `cve-agent setup` (~/.cve-agent/.env); não sobrescreve o ambiente
 
 

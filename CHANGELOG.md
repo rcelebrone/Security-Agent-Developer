@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.5] - 2026-12-08
+### Security
+- Home do setup: `commit_pair` toma `flock(LOCK_EX|LOCK_NB)` no fd do home; um segundo `setup` concorrente falha com mensagem fixa (P13). `_copy_backup` com teto de 64 KiB e `fix_mode` só no home exato (P2). Subclasses `SymlinkRefusedError`/`NotRegularError`; `config.py` captura o tipo e um teste AST proíbe `in str(exc)` em `src/` (P5). `database.py` usa `check_state_files` do `securefs` (P4).
+- `sys.excepthook` da CLI aplica redação (`redact`) antes de imprimir (P12).
+### Changed (efeitos visíveis)
+- Setup concorrente agora falha por lock em vez de competir pelo home.
+- Mensagem de estado divergente só cita o backup se ele ainda existe (P1); valor legado inválido no `.env` sugere "remova ou corrija a linha <chave>" (P3); `approval.key` com CRLF/espaço final diferencia o motivo "formato" sem vazar conteúdo (P6).
+- `scripts/check.sh` roda `pytest --cov=cve_agent --cov-fail-under=93` e avisa ("reexecute a mutação") quando `securefs.py` difere de `scripts/.securefs.sha256` (P8, P9).
+- README: `~/.claude.json` (incl. `mcpServers`) é copiado ao perfil do sandbox (P14, filtragem por allowlist rejeitada [A1]).
+### Added
+- `scripts/smoke-install.sh` (clone temporário + `install.sh --yes`; requer rede, fora do pytest) (P17); testes de fronteira `now == exp`/`fchmod 0600` (P7); contratos README↔script e lista `TESTS` da mutação (P9, P10).
+### Notes
+- Dívidas P3 adiadas: pacote `securefs/` (P15) e mutação para outros módulos (P16). Decisões de P18/P19 em `docs/done/`.
+### Security (re-verificação da task 004)
+- `.gitignore` agora cobre backups/temporários do `securefs` (`.cve-agent-rollback-*`, `.cve-agent-tmp-*`, que contêm o `.env` anterior), `approval.key*`, `*.key`, `*.pem`, `.envrc`, `config.yaml.bak`/`~`, `.pip-audit-cache/`, `venv/`, `env/` (SEC-004-R1..R3); teste de contrato deriva os prefixos do `securefs`.
+- README corrige o aviso de `~/.claude.json` (copiado ao sandbox, MCPs não carregados por `--strict-mcp-config`; teste trava essa premissa).
+
+
 ## [0.2.4] - 2026-12-07
 ### Security
 - `approval.key` passa a ser lida/criada por `securefs`: symlink, dangling, FIFO, diretório, bits frouxos, dono alheio, vazia, curta, não-hex ou grande demais viram erro fatal de mensagem fixa; criação concorrente segura (`O_EXCL` + publicação por `link`). `ApprovalServer` falha fechado (500 genérico). Fecha SEC-013. Task 008.

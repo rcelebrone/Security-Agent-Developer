@@ -629,3 +629,22 @@ def test_wizard_uses_securefs_check_state_files(tmp_path):
             sw._check_state(fd)
     finally:
         os.close(fd)
+
+
+# ---------------------------------------------------------------- P3 (SEC-043)
+def test_legacy_invalid_value_hint_names_key_and_how_to_fix(tmp_path):
+    h = tmp_path / "h"
+    h.mkdir(mode=0o700)
+    p = h / ".env"
+    p.write_text("GITHUB_TOKEN='a'b'\n")
+    p.chmod(0o600)
+    with pytest.raises(sw.SetupError) as ei:
+        sw.write_env_file({"NVD_API_KEY": "novo"}, p)
+    msg = str(ei.value)
+    assert "remova ou corrija a linha GITHUB_TOKEN" in msg and "a'b" not in msg
+
+
+def test_new_invalid_value_keeps_original_message():
+    with pytest.raises(sw.SetupError) as ei:
+        sw.write_env_file({"GITHUB_TOKEN": "a'b"})
+    assert "remova" not in str(ei.value) and "GITHUB_TOKEN" in str(ei.value)

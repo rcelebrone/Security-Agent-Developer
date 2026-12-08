@@ -216,3 +216,107 @@ def test_invariant_holds_for_every_interrupt_point(env, monkeypatch, nth, when, 
     old = (OLD_ENV, OLD_CFG) if with_old else (None, None)
     assert _state(h, c) in (old, (NEW_ENV, NEW_CFG))
     assert _leftovers(h, c) == []
+
+
+# ---------------------------------------------------------------- P1 (SEC-041)
+def test_p1_interrupt_right_after_rollback_replace_does_not_cite_consumed_backup(env, monkeypatch):
+    """KeyboardInterrupt logo após o replace do rollback (antes de ``bak = None``): o backup
+    já foi consumido (renomeado para .env); a mensagem "divergente" não pode citá-lo."""
+    h, c, *_ = env
+    _seed(h, c)
+    real = os.replace
+    n = {"c": 0}
+
+    def rp(src, dst, *a, **k):
+        n["c"] += 1
+        if n["c"] == 2:  # 2º replace (cfg) falha: dispara o rollback
+            raise OSError(errno.EIO, "x")
+        real(src, dst, *a, **k)
+        if n["c"] == 3:  # replace do rollback concluído; interrupção antes de ``bak = None``
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", rp)
+    with pytest.raises(SecureFsError) as ei:
+        _run(env)
+    assert "divergente" in str(ei.value)
+    assert securefs.BAK_PREFIX not in str(ei.value)  # backup inexistente não é citado
+    assert [n for n in os.listdir(h) if n.startswith(securefs.BAK_PREFIX)] == []
+    assert (h / ".env").read_bytes() == OLD_ENV  # o rollback de fato aconteceu
+
+
+# ---------------------------------------------------------------- P13 (OM-SEC-10)
+def test_p13_concurrent_commit_fails_fixed_and_lock_released(env, tmp_path):
+    h, c, hfd, cfd = env
+    _seed(h, c)
+    other = os.open(h, os.O_RDONLY | os.O_DIRECTORY)  # outra open file description: conflita
+    seen: list[str] = []
+
+    def inner():
+        with pytest.raises(SecureFsError) as ei:
+            securefs.commit_pair(other, ".env", b"X=1\n", cfd, "config.yaml", b"x\n")
+        seen.append(str(ei.value))
+
+    try:
+        securefs.commit_pair(hfd, ".env", NEW_ENV, cfd, "config.yaml", NEW_CFG, before_commit=inner)
+        assert _state(h, c) == (NEW_ENV, NEW_CFG)  # o primeiro concluiu normalmente
+        assert len(seen) == 1 and "outro setup" in seen[0]
+        assert "X=1" not in seen[0] and str(h) not in seen[0]
+        # lock liberado: um novo commit passa
+        securefs.commit_pair(other, ".env", b"X=1\n", cfd, "config.yaml", b"x\n")
+        assert _state(h, c) == (b"X=1\n", b"x\n")
+    finally:
+        os.close(other)
+
+
+def test_p13_lock_released_after_failure(env, monkeypatch):
+    h, c, hfd, cfd = env
+    _seed(h, c)
+    _interrupt_replace(monkeypatch, 1, when="before")
+    with pytest.raises(KeyboardInterrupt):
+        _run(env)
+    monkeypatch.undo()
+    other = os.open(h, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        securefs.commit_pair(other, ".env", NEW_ENV, cfd, "config.yaml", NEW_CFG)
+    finally:
+        os.close(other)
+    assert _state(h, c) == (NEW_ENV, NEW_CFG)
+
+
+@pytest.mark.parametrize("code", [errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP])
+def test_p13_flock_unavailable_warns_and_proceeds(env, monkeypatch, capsys, code):
+    h, c, *_ = env
+    _seed(h, c)
+
+    def nolock(fd, op):
+        raise OSError(code, "x")
+
+    monkeypatch.setattr(securefs.fcntl, "flock", nolock)
+    _run(env)
+    assert _state(h, c) == (NEW_ENV, NEW_CFG)
+    err = capsys.readouterr().err
+    assert "lock" in err and str(h) not in err
+
+
+def test_p13_flock_module_missing_warns_and_proceeds(env, monkeypatch, capsys):
+    h, c, *_ = env
+    _seed(h, c)
+    monkeypatch.setattr(securefs, "fcntl", None)
+    _run(env)
+    assert _state(h, c) == (NEW_ENV, NEW_CFG)
+    assert "lock" in capsys.readouterr().err
+
+
+def test_p13_unlock_oserror_is_ignored(env, monkeypatch):
+    h, c, *_ = env
+    _seed(h, c)
+    real = securefs.fcntl.flock
+
+    def flaky(fd, op):
+        if op == securefs.fcntl.LOCK_UN:
+            raise OSError(errno.EIO, "boom")
+        return real(fd, op)
+
+    monkeypatch.setattr(securefs.fcntl, "flock", flaky)
+    _run(env)  # o unlock falhar não pode mascarar o commit já concluído
+    assert _state(h, c) == (NEW_ENV, NEW_CFG)

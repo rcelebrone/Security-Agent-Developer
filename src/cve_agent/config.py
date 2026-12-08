@@ -188,11 +188,11 @@ def load_raw(path: Path) -> dict[str, Any]:
             require_owner=False,
             display=p,
         )
+    except securefs.SymlinkRefusedError:
+        raise ConfigError(
+            f"{shown} é um link simbólico; recusado (use o caminho real do arquivo)"
+        ) from None
     except securefs.SecureFsError as exc:
-        if "link simbólico" in str(exc):
-            raise ConfigError(
-                f"{shown} é um link simbólico; recusado (use o caminho real do arquivo)"
-            ) from None
         raise ConfigError(str(exc)) from None
     finally:
         os.close(dfd)

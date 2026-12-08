@@ -15,3 +15,15 @@ config.yaml
 state.db*
 approval.key
 .cve-agent/
+# Backups/temporários do securefs (contêm o .env anterior) e variantes de segredo
+.cve-agent-rollback-*
+.cve-agent-tmp-*
+approval.key*
+config.yaml.bak
+config.yaml~
+*.key
+*.pem
+.envrc
+.pip-audit-cache/
+venv/
+env/

@@ -273,3 +273,33 @@ def test_satelite_wal_0600_apos_uso(tmp_path):
     wal = str(p) + "-wal"
     if os.path.exists(wal):
         assert _mode(wal) == 0o600
+
+
+# ---------------------------------------------------------------- P7b / P4
+@pytest.mark.parametrize("sat", ["state.db-wal", "state.db-shm"])  # -journal vazio: SQLite remove
+def test_satelite_preexistente_frouxo_vira_0600(tmp_path, sat):
+    d = tmp_path / "home"
+    d.mkdir(mode=0o700)
+    s = d / sat
+    s.write_bytes(b"")
+    os.chmod(s, 0o644)
+    Database(d / "state.db").close()
+    assert stat.S_IMODE(os.lstat(s).st_mode) == 0o600
+
+
+def test_database_usa_check_state_files_do_securefs(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(dfd, *a, **k):
+        calls.append(1)
+        raise securefs.SecureFsError("marcador")
+
+    monkeypatch.setattr(securefs, "check_state_files", fake)
+    d = tmp_path / "home"
+    d.mkdir(mode=0o700)
+    with pytest.raises(securefs.SecureFsError, match="marcador"):
+        Database(d / "state.db")
+    assert calls
+    from cve_agent import database
+
+    assert not hasattr(database, "_check_files")  # sem duplicata local

@@ -89,3 +89,57 @@ def test_debug_ausente_desligado(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_debug_ligado_somente_com_1(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CVE_AGENT_DEBUG", "1")
     assert diagnostics.debug_enabled() is True
+
+
+TOKEN = "123456789:AAH-sentinela_telegram_token_xyz"
+
+
+def _httpx_exc() -> BaseException:
+    import httpx
+
+    try:
+        raise httpx.ConnectError(f"falha em https://api.telegram.org/bot{TOKEN}/sendMessage")
+    except httpx.ConnectError as e:
+        return e
+
+
+def test_excepthook_redige_token_em_url_httpx(capsys: pytest.CaptureFixture[str]) -> None:
+    from cve_agent import redact
+
+    redact.set_secrets([TOKEN])
+    try:
+        exc = _httpx_exc()
+        diagnostics.safe_excepthook(type(exc), exc, exc.__traceback__)
+    finally:
+        redact.set_secrets([])
+    out = capsys.readouterr()
+    assert TOKEN not in out.err and TOKEN not in out.out
+    assert "ConnectError" in out.err and "***" in out.err
+
+
+def test_excepthook_falha_propria_nao_vaza(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _broken(_: str) -> str:
+        raise RuntimeError(TOKEN)
+
+    monkeypatch.setattr(diagnostics, "redact", _broken)
+    exc = _httpx_exc()
+    diagnostics.safe_excepthook(type(exc), exc, exc.__traceback__)
+    out = capsys.readouterr()
+    assert TOKEN not in out.err and TOKEN not in out.out
+    assert "ConnectError" in out.err
+
+
+def test_install_excepthook_instala_e_main_instala() -> None:
+    import sys
+
+    old = sys.excepthook
+    try:
+        diagnostics.install_excepthook()
+        assert sys.excepthook is diagnostics.safe_excepthook
+    finally:
+        sys.excepthook = old
+    import cve_agent.main as m
+
+    assert m.diagnostics.install_excepthook is diagnostics.install_excepthook

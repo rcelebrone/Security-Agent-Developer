@@ -52,3 +52,7 @@ RV-1..RV-4 resolvidos com testes; sem regressões bloqueantes no delta. (Histór
 - `security-review.md`: (pendente — superfície sensível tocada)
 - Este review (Iteração 2/3): ✅ APPROVED
 - **Decisão:** (dono do join) — consolidar após qa-report e security-review do delta
+
+## Anexo de decisão (task 009, 2026-12-08, sob mandato de autonomia do usuário)
+- **OM-REV-1:** atendida — teste "no-secret-leak" em `tests/test_setup_e2e.py` e `sys.excepthook` com redação (`diagnostics.py`).
+- **OM-REV-2:** aprovada/atendida — `tests/test_repo_ref.py` (tabela de casos de `parse_repo_ref`).
