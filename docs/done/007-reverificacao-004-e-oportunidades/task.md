@@ -1,10 +1,10 @@
 # Task 007 — Re-verificação dos gates da 004 e decisão sobre oportunidades
 
 **Tipo:** refactor <!-- processo/qualidade; sem mudança de comportamento do produto -->
-**Status:** 🔍 em-refinamento
+**Status:** 📦 entregue
 **Prioridade:** P3 · **Branch:** docs/007-reverificacao-oportunidades · **Criada:** 2026-12-04
 **Retomar em:** —
-**Retro:** —
+**Retro:** n/a
 
 ## Demanda
 Origem: task 005 (itens P6 e P7), decomposta a pedido do usuário em 2026-12-04.
@@ -27,7 +27,8 @@ Origem: task 005 (itens P6 e P7), decomposta a pedido do usuário em 2026-12-04.
 **Premissas assumidas:** nenhuma
 
 ## DoD (Critérios de Aceite)
-- [ ] _A definir no refinamento._
+- [x] Entregue pela task 009 (`docs/done/009-fechar-pendencias/`): re-verificação da 004 (`docs/done/004-.../reverificacao-009*.md`) e decisões das OM da 002 anexadas.
 
 ## Log
 - 2026-12-04 — 📋 PO: (intake) → 🔍 em-refinamento — decomposta da task 005 (itens P6/P7); Gate ainda não escrito.
+- 2026-12-08 — PO: em-refinamento → entregue — encerrada e entregue pela task 009 (mandato do usuário: fechar todas as pendências).

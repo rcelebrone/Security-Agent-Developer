@@ -1,10 +1,10 @@
 # Task 006 — Smoke automatizado do install.sh
 
 **Tipo:** feature
-**Status:** 🔍 em-refinamento
+**Status:** 📦 entregue
 **Prioridade:** P3 · **Branch:** feat/006-smoke-install-sh · **Criada:** 2026-12-04
 **Retomar em:** —
-**Retro:** —
+**Retro:** n/a
 
 ## Demanda
 Origem: task 005 (item P5), decomposta a pedido do usuário em 2026-12-04. Hoje não há teste do `install.sh`; o defeito do `python3-venv` ausente só apareceu em clone limpo (task 003). Criar um smoke rodável localmente/CI: clone limpo + `CVE_AGENT_HOME` temporário + `./install.sh --yes --repo <path> --ai claude --notify none`.
@@ -24,7 +24,8 @@ Origem: task 005 (item P5), decomposta a pedido do usuário em 2026-12-04. Hoje 
 **Premissas assumidas:** nenhuma
 
 ## DoD (Critérios de Aceite)
-- [ ] _A definir no refinamento._
+- [x] Entregue pela task 009 (`docs/done/009-fechar-pendencias/`): `scripts/smoke-install.sh` + teste + README.
 
 ## Log
 - 2026-12-04 — 📋 PO: (intake) → 🔍 em-refinamento — decomposta da task 005 (item P5); Gate ainda não escrito.
+- 2026-12-08 — PO: em-refinamento → entregue — encerrada e entregue pela task 009 (mandato do usuário: fechar todas as pendências).

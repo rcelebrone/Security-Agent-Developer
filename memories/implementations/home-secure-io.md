@@ -21,8 +21,8 @@ harness:
   - "tests/test_securefs_key.py"
   - "tests/test_commit_pair_invariants.py"
   - "tests/test_env_roundtrip.py"
-updated_at: 2026-12-07
-tasks: [005, 008]
+updated_at: 2026-12-08
+tasks: [005, 008, 009]
 ---
 
 # E/S segura do home (securefs)
@@ -47,3 +47,9 @@ tasks: [005, 008]
 - **Regra:** `approval.key` só via `load_or_create_key(_in_home)` (`KeyFileError` de mensagem fixa; criação `O_EXCL` + `link`; `fix_mode` só no home exato, nunca no caminho de requisição — SEC-040). `Database(path, harden_parent=True)` só em main/runtime/setup, nunca server/service; sqlite abre por caminho, então: validar por fd, pré-criar ("criado por mim"), recheck dev/ino antes de `_migrate`. `.env` recusa separadores Unicode/C0/C1/`\t`/`'`. Backup `.cve-agent-rollback-*` nunca é apagado. Sandbox copia credenciais só se regulares (1 MiB/16 MiB).
 - **Fonte:** Security SEC-018..043, QA, Review da task 008 · ADR 001 rev. 3 emendada (D14–D20)
 - **Harness:** `scripts/check.sh` (gate único), `scripts/mutation-securefs.py` (rodar com `.venv/bin/python`; 187 mutantes, 0 injustificados), `tests/test_securefs_guardrail.py` (allowlist teto 6)
+
+### [2026-12-08][Task 009] `commit_pair` sob `flock`, erros tipados e `.gitignore` do que o securefs cria
+- **Regra:** `commit_pair` toma `flock(LOCK_EX|LOCK_NB)` no fd do home (segundo setup falha com mensagem fixa; sem suporte de FS → aviso e segue). Decisão de código por **tipo** (`SymlinkRefusedError`/`NotRegularError`), nunca por `in str(exc)` (guardrail AST). `_copy_backup` limitado a 64 KiB; backup só é citado se ainda existe. Todo prefixo de arquivo que o securefs cria (`TMP_PREFIX`, `BAK_PREFIX`) deve estar no `.gitignore` (teste de contrato) — backups guardam o `.env` anterior.
+- **Fonte:** Security 009 + re-verificação 004 (SEC-004-R1 High) · ADR 001 E10
+- **Harness:** `tests/test_commit_pair_invariants.py`, `tests/test_gitignore.py`, `tests/test_securefs_guardrail.py`, `scripts/.securefs.sha256` (aviso de reexecutar `.venv/bin/python scripts/mutation-securefs.py` quando `securefs.py` muda), `scripts/smoke-install.sh`
+
